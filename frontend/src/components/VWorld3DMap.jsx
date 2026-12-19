@@ -150,7 +150,7 @@ function disposeMap(map, container) {
 export default function VWorld3DMap({ lat, lon, altitude = DEFAULT_ALTITUDE, onStatusChange }) {
     const containerRef = useRef(null)
     const mapRef = useRef(null)
-    const [message, setMessage] = useState('VWorld 3D 불러오는 중')
+    const [message, setMessage] = useState('브이월드 입체지도 불러오는 중')
     const mapId = useMemo(
         () => `vworld-3d-${Math.random().toString(36).slice(2, 10)}`,
         []
@@ -161,7 +161,7 @@ export default function VWorld3DMap({ lat, lon, altitude = DEFAULT_ALTITUDE, onS
         const alreadyStarted = Boolean(mapRef.current)
 
         if (!alreadyStarted) {
-            setMessage('VWorld 3D 불러오는 중')
+            setMessage('브이월드 입체지도 불러오는 중')
             onStatusChange?.('loading')
         }
 
@@ -178,7 +178,7 @@ export default function VWorld3DMap({ lat, lon, altitude = DEFAULT_ALTITUDE, onS
                 mapRef.current = createVWorldMap({ mapId, lat, lon, altitude })
 
                 if (!cancelled) {
-                    setMessage('VWorld 3D 기본 지도')
+                    setMessage('브이월드 입체지도 기본 지도')
                     onStatusChange?.('ready')
                 }
             })
@@ -189,7 +189,7 @@ export default function VWorld3DMap({ lat, lon, altitude = DEFAULT_ALTITUDE, onS
                 mapRef.current = null
 
                 const missingKey = error?.message === 'missing_vworld_api_key'
-                setMessage(missingKey ? 'VWorld 3D API 키 필요' : 'VWorld 3D 로드 실패 - 2D 지도 대체')
+                setMessage(missingKey ? '브이월드 입체지도 인증키 필요' : '입체지도를 불러올 수 없어 평면지도를 표시합니다.')
                 onStatusChange?.(missingKey ? 'missing-key' : 'error')
             })
 

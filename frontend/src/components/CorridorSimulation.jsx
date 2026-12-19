@@ -1,4 +1,5 @@
 import { useState, useCallback } from 'react'
+import { judgmentKo, labelKo, reasonKo } from '../korean'
 import MapView from './MapView'
 import { fetchJson } from '../api'
 import './CorridorSimulation.css'
@@ -28,7 +29,7 @@ function normalizeSourceChain(sourceChain) {
 
 function formatSourceChain(sourceChain) {
     const normalized = normalizeSourceChain(sourceChain)
-    return normalized.length ? normalized.join(' · ') : '-'
+    return normalized.length ? normalized.map(labelKo).join(' · ') : '-'
 }
 
 function CorridorSimulation({ apiBaseUrl = '' }) {
@@ -135,7 +136,7 @@ function CorridorSimulation({ apiBaseUrl = '' }) {
                 weather_source: 'browser_fallback',
                 weather_source_chain: weatherSourceChain,
                 weather_profile_source: 'surface_only',
-                reason: status === 'GO' ? '안전 통과 가능' :
+                reason: status === 'GO' ? '모의 조건 충족' :
                     status === 'RESTRICT' ? '주의 필요 (건물 근접)' : '비행 불가 (고층 건물)'
             })
         }
@@ -162,6 +163,8 @@ function CorridorSimulation({ apiBaseUrl = '' }) {
             stale_cache: false
         }
     }
+
+    const displayJudgment = analysis?.weather_source === 'browser_fallback' ? 'HOLD' : analysis?.overall_judgment
 
     // 위험도 색상
     const getStatusColor = (status) => {
@@ -192,7 +195,7 @@ function CorridorSimulation({ apiBaseUrl = '' }) {
                 <section className="corridor-map-section">
                     <div className="map-header">
                         <h3>🗺️ 경로 설정</h3>
-                        <p>지도를 클릭하여 출발점(A)과 도착점(B)을 선택하세요</p>
+                        <p>지도에서 출발점과 도착점을 선택하세요</p>
                     </div>
 
                     <div className="point-selection">
@@ -263,7 +266,7 @@ function CorridorSimulation({ apiBaseUrl = '' }) {
                                 onChange={e => setSettings(s => ({ ...s, droneType: e.target.value }))}
                             >
                                 {DRONE_TYPES.map(type => (
-                                    <option key={type} value={type}>{type}</option>
+                                    <option key={type} value={type}>{labelKo(type)}</option>
                                 ))}
                             </select>
                         </div>
@@ -273,7 +276,7 @@ function CorridorSimulation({ apiBaseUrl = '' }) {
                             onClick={analyzeRoute}
                             disabled={loading || !pointA || !pointB}
                         >
-                            {loading ? '⏳ 분석 중...' : '🚀 회랑 분석 시작'}
+                            {loading ? '⏳ 분석 중...' : '🚀 경로 분석 시작'}
                         </button>
                     </div>
 
@@ -289,13 +292,13 @@ function CorridorSimulation({ apiBaseUrl = '' }) {
                             <div
                                 className="overall-result"
                                 style={{
-                                    backgroundColor: getStatusColor(analysis.overall_judgment) + '20',
-                                    borderColor: getStatusColor(analysis.overall_judgment)
+                                    backgroundColor: getStatusColor(displayJudgment) + '20',
+                                    borderColor: getStatusColor(displayJudgment)
                                 }}
                             >
-                                <h3>종합 판정</h3>
-                                <div className="result-value" style={{ color: getStatusColor(analysis.overall_judgment) }}>
-                                    {getStatusEmoji(analysis.overall_judgment)} {analysis.overall_judgment}
+                                <h3>{analysis.weather_source === 'browser_fallback' ? '모의 자료 사용' : '종합 판정'}</h3>
+                                <div className="result-value" style={{ color: getStatusColor(displayJudgment) }}>
+                                    {getStatusEmoji(displayJudgment)} {judgmentKo(displayJudgment)}
                                 </div>
                                 <div className="result-details">
                                     <span>📏 거리: {analysis.distance_m}m</span>
@@ -303,8 +306,8 @@ function CorridorSimulation({ apiBaseUrl = '' }) {
                                     <span>📍 권장 고도: {analysis.recommended_altitude}m</span>
                                 </div>
                                 <div className="result-details">
-                                    <span>🌤️ 기상 체인: {formatSourceChain(analysis.weather_source_chain || analysis.weather_source)}</span>
-                                    <span>🏙️ 건물 체인: {formatSourceChain(analysis.building_source_chain || analysis.source_chain)}</span>
+                                    <span>🌤️ 기상 자료 출처: {formatSourceChain(analysis.weather_source_chain || analysis.weather_source)}</span>
+                                    <span>🏙️ 건물 자료 출처: {formatSourceChain(analysis.building_source_chain || analysis.source_chain)}</span>
                                 </div>
                                 {analysis.alternative_route && (
                                     <div className="alternative-notice">
@@ -326,28 +329,28 @@ function CorridorSimulation({ apiBaseUrl = '' }) {
                                             <div className="segment-header">
                                                 <span>구간 {seg.id}</span>
                                                 <span style={{ color: getStatusColor(seg.status) }}>
-                                                    {getStatusEmoji(seg.status)} {seg.status}
+                                                    {getStatusEmoji(seg.status)} {judgmentKo(seg.status)}
                                                 </span>
                                             </div>
                                             <div className="segment-info">
                                                 <small>💨 풍속: {seg.wind_speed}m/s</small>
                                                 <small>🏢 건물: {seg.building_height}m</small>
                                                 <small>🔎 건물 신뢰도: {seg.building_confidence}</small>
-                                                <small>🛰️ 건물 소스: {seg.building_source}</small>
+                                                <small>🛰️ 건물 자료: {labelKo(seg.building_source)}</small>
                                             </div>
                                             <div className="segment-info">
-                                                <small>🌤️ 기상 체인: {formatSourceChain(seg.weather_source_chain || seg.weather_source)}</small>
-                                                <small>🏙️ 건물 체인: {formatSourceChain(seg.building_source_chain || seg.building_source)}</small>
+                                                <small>🌤️ 기상 자료 출처: {formatSourceChain(seg.weather_source_chain || seg.weather_source)}</small>
+                                                <small>🏙️ 건물 자료 출처: {formatSourceChain(seg.building_source_chain || seg.building_source)}</small>
                                             </div>
-                                            <div className="segment-reason">{seg.reason}</div>
+                                            <div className="segment-reason">{reasonKo(seg.reason)}</div>
                                         </div>
                                     ))}
                                 </div>
                             </div>
 
-                            {/* 회랑 시각화 바 */}
+                            {/* 구간별 운용 상태 바 */}
                             <div className="corridor-bar">
-                                <h3>🛤️ 회랑 시각화</h3>
+                                <h3>🛤️ 구간별 운용 상태</h3>
                                 <div className="bar-container">
                                     {analysis.segments.map(seg => (
                                         <div
@@ -357,13 +360,13 @@ function CorridorSimulation({ apiBaseUrl = '' }) {
                                                 backgroundColor: getStatusColor(seg.status),
                                                 width: `${100 / analysis.segments.length}%`
                                             }}
-                                            title={`구간 ${seg.id}: ${seg.status}`}
+                                            title={`구간 ${seg.id}: ${judgmentKo(seg.status)}`}
                                         />
                                     ))}
                                 </div>
                                 <div className="bar-labels">
-                                    <span>A 출발</span>
-                                    <span>B 도착</span>
+                                    <span>출발점</span>
+                                    <span>도착점</span>
                                 </div>
                             </div>
                         </>

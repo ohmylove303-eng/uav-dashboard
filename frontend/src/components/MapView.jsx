@@ -127,7 +127,7 @@ export default function MapView({
 
                 {!vworldReady && (
                     <TileLayer
-                        attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
+                        attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> 기여자'
                         url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
                     />
                 )}
@@ -135,12 +135,12 @@ export default function MapView({
                 {showPrimaryMarker && <Marker position={[lat, lon]} />}
                 {pointA && (
                     <Marker position={[pointA.lat, pointA.lon]} icon={pointAIcon}>
-                        <Tooltip direction="top" offset={[0, -16]}>출발점 A</Tooltip>
+                        <Tooltip direction="top" offset={[0, -16]}>출발점</Tooltip>
                     </Marker>
                 )}
                 {pointB && (
                     <Marker position={[pointB.lat, pointB.lon]} icon={pointBIcon}>
-                        <Tooltip direction="top" offset={[0, -16]}>도착점 B</Tooltip>
+                        <Tooltip direction="top" offset={[0, -16]}>도착점</Tooltip>
                     </Marker>
                 )}
                 {routePositions.length === 2 && (

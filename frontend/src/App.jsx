@@ -8,12 +8,13 @@ import {
     normalizeApiBaseUrl,
     saveApiBaseUrl
 } from './api'
-import { getStatusColor, getStatusEmoji, getStatusLabel, getWorstStatus } from './status'
+import { getStatusColor, getStatusEmoji, getWorstStatus } from './status'
+import { judgmentKo, labelKo, reasonKo } from './korean'
 import './App.css'
 
 const TABS = [
-    { id: 'flight', label: '🚦 비행 판정', description: '4중 게이트 시스템' },
-    { id: 'corridor', label: '🛤️ 회랑 시뮬레이션', description: '경로 위험도 분석', isNew: true }
+    { id: 'flight', label: '🚦 비행 판정', description: '항목별 운용 조건 확인' },
+    { id: 'corridor', label: '🛤️ 비행 경로 모의 분석', description: '경로 위험도 분석', isNew: true }
 ]
 
 const DRONE_SPECS = {
@@ -66,7 +67,7 @@ function combineSourceChains(...chains) {
 
 function formatSourceChain(sourceChain) {
     const normalized = normalizeSourceChain(sourceChain)
-    return normalized.length ? normalized.join(' · ') : '-'
+    return normalized.length ? normalized.map(labelKo).join(' · ') : '-'
 }
 
 function resolveBuildingConfidence(...values) {
@@ -285,7 +286,7 @@ function getLayerWindItems(evaluation) {
         return evaluation.profile_layers.map(layer => ({
             altitude: `${formatNumber(layer.height_m, 0)}m`,
             speed: `${formatNumber(layer.wind_speed_mps)} m/s`,
-            density: layer.density ? `ρ ${formatNumber(layer.density, 3)}` : null
+            density: layer.density ? `공기 밀도 ${formatNumber(layer.density, 3)}` : null
         }))
     }
 
@@ -301,7 +302,7 @@ function getLayerWindItems(evaluation) {
         return [{
             altitude: `${formatNumber(evaluation.selected_layer.height_m, 0)}m`,
             speed: `${formatNumber(evaluation.selected_layer.wind_speed_mps)} m/s`,
-            density: evaluation.selected_layer.density ? `ρ ${formatNumber(evaluation.selected_layer.density, 3)}` : null
+            density: evaluation.selected_layer.density ? `공기 밀도 ${formatNumber(evaluation.selected_layer.density, 3)}` : null
         }]
     }
 
@@ -315,7 +316,7 @@ function App() {
     const [apiBaseDraft, setApiBaseDraft] = useState(apiBaseUrl)
     const [apiHealth, setApiHealth] = useState({
         status: 'checking',
-        message: '백엔드 연결 확인 중'
+        message: '서버 연결 확인 중'
     })
 
     const [location, setLocation] = useState({ lat: 37.5665, lon: 126.9780 })
@@ -348,19 +349,19 @@ function App() {
     const checkApiHealth = useCallback(async (baseUrl) => {
         setApiHealth(prev => ({
             status: prev.status === 'online' ? 'checking' : prev.status,
-            message: '백엔드 연결 확인 중'
+            message: '서버 연결 확인 중'
         }))
 
         try {
             await fetchJson(baseUrl, '/api/kp')
             setApiHealth({
                 status: 'online',
-                message: '실시간 API 연결됨'
+                message: '서버 응답 확인'
             })
         } catch {
             setApiHealth({
                 status: 'offline',
-                message: 'API 연결 실패. 임시 데이터로 표시 중'
+                message: '서버 연결 실패 · 임시 자료 표시 중'
             })
         }
     }, [])
@@ -377,13 +378,13 @@ function App() {
             setWeather(data.weather)
             setApiHealth({
                 status: 'online',
-                message: '실시간 API 연결됨'
+                message: '서버 응답 확인'
             })
         } catch {
             setWeather(createFallbackWeather())
             setApiHealth({
                 status: 'offline',
-                message: '기상 API 연결 실패. 임시값 표시 중'
+                message: '기상자료 수신 실패 · 임시값 표시 중'
             })
         }
     }, [apiBaseUrl, location.lat, location.lon])
@@ -451,7 +452,7 @@ function App() {
             setEvaluation(data)
             setApiHealth({
                 status: 'online',
-                message: '실시간 API 연결됨'
+                message: '서버 응답 확인'
             })
         } catch (err) {
             const fallbackEvaluation = buildClientEvaluation(location, formData, weather, buildingInfo)
@@ -459,7 +460,7 @@ function App() {
             setError(null)
             setApiHealth({
                 status: 'offline',
-                message: '판정 API 연결 실패. 브라우저 임시 판정 표시 중'
+                message: '판정 서버 연결 실패 · 모의 결과 표시 중'
             })
         } finally {
             setLoading(false)
@@ -493,10 +494,10 @@ function App() {
     const apiLabel = {
         checking: '확인 중',
         online: '연결됨',
-        offline: '오프라인'
+        offline: '연결 끊김'
     }[apiHealth.status]
 
-    const apiBaseDisplay = normalizeApiBaseUrl(apiBaseUrl) || '/api'
+    const apiBaseDisplay = normalizeApiBaseUrl(apiBaseUrl) || '기본 서버'
     const hValue = toNumber(formData.building_height, 0)
     const wValue = Math.max(1, toNumber(formData.street_width, 1))
     const hwRatio = hValue / wValue
@@ -506,6 +507,7 @@ function App() {
         : evaluation
             ? [[formData.drone_model, evaluation.final_judgment]]
             : []
+    const displayJudgment = evaluation?.offline ? 'HOLD' : evaluation?.final_judgment
     const selectedSpec = evaluation?.drone_spec || DRONE_SPECS[formData.drone_model]
     const urbanFactors = evaluation?.urban_factors || {}
     const evaluationHwRatio = urbanFactors.H_W_ratio ?? (
@@ -515,15 +517,15 @@ function App() {
     return (
         <div className="app">
             <header className="header">
-                <h1>🚁 UAV 도시 운용판정 대시보드</h1>
-                <p>도시 협곡 보정, 상층풍, 실시간 기상을 함께 보는 비행 판단 콘솔</p>
+                <h1>🚁 도시지역 드론 운용 판단체계</h1>
+                <p>건물 사이의 바람과 고도별 기상 정보를 함께 확인합니다.</p>
             </header>
 
             {showBanner && (
                 <div className="feature-banner">
                     <span className="banner-icon">🛤️</span>
                     <span className="banner-text">
-                        <strong>NEW</strong> 회랑 시뮬레이션에서 A→B 경로와 구간 위험도를 함께 확인할 수 있습니다.
+                        <strong>신규</strong> 비행 경로 모의 분석에서 출발점부터 도착점까지의 경로와 구간 위험도를 함께 확인할 수 있습니다.
                     </span>
                     <button
                         className="banner-close"
@@ -543,7 +545,7 @@ function App() {
                         onClick={() => setActiveTab(tab.id)}
                     >
                         <span className="tab-label">{tab.label}</span>
-                        {tab.isNew && <span className="tab-new-badge">NEW</span>}
+                        {tab.isNew && <span className="tab-new-badge">신규</span>}
                         <span className="tab-desc">{tab.description}</span>
                     </button>
                 ))}
@@ -553,7 +555,7 @@ function App() {
                 <div className="api-status-main">
                     <span className="api-status-dot" />
                     <div>
-                        <strong>API {apiLabel}</strong>
+                        <strong>서버 {apiLabel}</strong>
                         <span>{apiHealth.message} · {apiBaseDisplay}</span>
                     </div>
                 </div>
@@ -561,8 +563,8 @@ function App() {
                     <input
                         value={apiBaseDraft}
                         onChange={event => setApiBaseDraft(event.target.value)}
-                        placeholder="백엔드 주소"
-                        aria-label="API 기본 주소"
+                        placeholder="서버 주소"
+                        aria-label="기본 서버 주소"
                     />
                     <button type="submit">저장</button>
                     <button type="button" onClick={handleApiReset}>초기화</button>
@@ -589,7 +591,7 @@ function App() {
                                             🏢 {buildingInfo.zoning_type} · {buildingInfo.estimated_floors}층 예측
                                         </span>
                                         <span className="building-badge">
-                                            🛰️ {buildingInfo.building_source || buildingInfo.source} · 신뢰도 {formatNumber(buildingInfo.building_confidence ?? buildingInfo.confidence, 2)}
+                                            🛰️ {labelKo(buildingInfo.building_source || buildingInfo.source)} · 신뢰도 {formatNumber(buildingInfo.building_confidence ?? buildingInfo.confidence, 2)}
                                         </span>
                                     </>
                                 )}
@@ -601,7 +603,7 @@ function App() {
 
                             <div className="form-row">
                                 <label>
-                                    건물 높이 (H)
+                                    건물 높이
                                     <div className="input-with-hint">
                                         <input
                                             type="number"
@@ -614,7 +616,7 @@ function App() {
                                     {buildingLoading && <small className="hint">예측 중...</small>}
                                 </label>
                                 <label>
-                                    도로 폭 (W)
+                                    도로 폭
                                     <div className="input-with-hint">
                                         <input
                                             type="number"
@@ -629,11 +631,11 @@ function App() {
 
                             <div className="form-row">
                                 <label>
-                                    H/W 비율
+                                    건물 높이와 도로 폭의 비율
                                     <strong>{formatNumber(hwRatio, 2)}</strong>
                                 </label>
                                 <label>
-                                    풍향 정렬
+                                    골목과 바람의 방향
                                     <select
                                         value={formData.wind_alignment}
                                         onChange={event => setFormData(prev => ({ ...prev, wind_alignment: event.target.value }))}
@@ -665,7 +667,7 @@ function App() {
                                         onChange={event => setFormData(prev => ({ ...prev, drone_model: event.target.value }))}
                                     >
                                         {DRONE_MODELS.map(model => (
-                                            <option key={model} value={model}>{model}</option>
+                                            <option key={model} value={model}>{labelKo(model)}</option>
                                         ))}
                                     </select>
                                 </label>
@@ -673,7 +675,7 @@ function App() {
 
                             <div className="form-row">
                                 <label>
-                                    GPS 잠금
+                                    미국 항법위성 수
                                     <div className="input-with-hint">
                                         <input
                                             type="number"
@@ -685,7 +687,7 @@ function App() {
                                     </div>
                                 </label>
                                 <label>
-                                    GLONASS 잠금
+                                    러시아 항법위성 수
                                     <div className="input-with-hint">
                                         <input
                                             type="number"
@@ -698,7 +700,7 @@ function App() {
                                 </label>
                             </div>
 
-                            <h3>🚫 하드스탑 체크</h3>
+                            <h3>🚫 필수 중단 조건 확인</h3>
                             <div className="form-row checkboxes">
                                 <label className="checkbox-label">
                                     <input
@@ -731,8 +733,8 @@ function App() {
                     <section className="right-panel">
                         <div className="weather-panel">
                             <div className="panel-heading">
-                                <h3>🌤️ 실시간 기상</h3>
-                                {weather?.source && <span>{weather.source}</span>}
+                                <h3>🌤️ 기상 정보</h3>
+                                {weather?.source && <span>{labelKo(weather.source)}</span>}
                             </div>
                             {weather ? (
                                 <>
@@ -746,15 +748,15 @@ function App() {
                                             <span className="value">{formatNumber(weather.gust_speed)} m/s</span>
                                         </div>
                                         <div className="weather-item">
-                                            <span className="label">시정</span>
+                                            <span className="label">가시거리</span>
                                             <span className="value">{formatNumber(weather.visibility)} km</span>
                                         </div>
                                         <div className="weather-item">
-                                            <span className="label">강수</span>
+                                            <span className="label">강수 확률</span>
                                             <span className="value">{formatNumber(weather.precipitation_prob, 0)}%</span>
                                         </div>
                                         <div className="weather-item">
-                                            <span className="label">Kp</span>
+                                            <span className="label">지자기 지수</span>
                                             <span className="value">{formatNumber(weather.kp_index, 1)}</span>
                                         </div>
                                         <div className="weather-item">
@@ -763,12 +765,12 @@ function App() {
                                         </div>
                                     </div>
                                     <div className="source-details">
-                                        <p><strong>소스 체인:</strong> {formatSourceChain(weather.source_chain)}</p>
-                                        <p><strong>프로파일:</strong> {weather.profile_source || 'surface_only'}</p>
+                                        <p><strong>자료 출처:</strong> {formatSourceChain(weather.source_chain)}</p>
+                                        <p><strong>고도별 기상자료:</strong> {labelKo(weather.profile_source)}</p>
                                     </div>
                                 </>
                             ) : (
-                                <p className="empty-state">기상 정보 로딩 중...</p>
+                                <p className="empty-state">기상 정보를 불러오는 중입니다.</p>
                             )}
                         </div>
 
@@ -776,12 +778,12 @@ function App() {
                             <>
                                 {evaluation.offline && (
                                     <div className="offline-panel">
-                                        API 미연결 상태의 임시 판정입니다. 실제 비행 전 공식 데이터로 재확인하세요.
+                                        서버 연결이 끊겨 임시 자료를 사용했습니다. 실제 운용 판단에 사용할 수 없습니다.
                                     </div>
                                 )}
 
                                 <div className="gates-panel">
-                                    <h3>🚦 게이트 상태</h3>
+                                    <h3>🚦 항목별 판정 결과</h3>
                                     <div className="gates-grid">
                                         {(evaluation.gates || []).map((gate, idx) => (
                                             <div
@@ -790,33 +792,33 @@ function App() {
                                                 style={{ borderColor: getStatusColor(gate.status) }}
                                             >
                                                 <div className="gate-header">
-                                                    <span className="gate-name">{gate.gate}</span>
+                                                    <span className="gate-name">{labelKo(gate.gate)}</span>
                                                     <span className="gate-emoji">{getStatusEmoji(gate.status)}</span>
                                                 </div>
                                                 <div
                                                     className="gate-status"
                                                     style={{ color: getStatusColor(gate.status) }}
                                                 >
-                                                    {getStatusLabel(gate.status)}
+                                                    {judgmentKo(gate.status)}
                                                 </div>
-                                                <div className="gate-reason">{gate.reason}</div>
+                                                <div className="gate-reason">{reasonKo(gate.reason)}</div>
                                             </div>
                                         ))}
                                     </div>
                                 </div>
 
                                 <div className="ews-panel">
-                                    <h3>📊 도시 보정 결과</h3>
+                                    <h3>📊 도시 환경 보정 결과</h3>
                                     <div className="ews-info">
-                                        <p><strong>EWS:</strong> {formatNumber(evaluation.ews)} m/s</p>
-                                        <p><strong>Fcanyon:</strong> {formatNumber(urbanFactors.Fcanyon, 2)}</p>
-                                        <p><strong>Fcanyon raw:</strong> {formatNumber(urbanFactors.Fcanyon_raw, 2)}</p>
+                                        <p><strong>보정 풍속:</strong> {formatNumber(evaluation.ews)} m/s</p>
+                                        <p><strong>건물 사이 바람 보정계수:</strong> {formatNumber(urbanFactors.Fcanyon, 2)}</p>
+                                        <p><strong>가중치 적용 전 계수:</strong> {formatNumber(urbanFactors.Fcanyon_raw, 2)}</p>
                                         <p><strong>건물 가중치:</strong> {formatNumber(urbanFactors.building_canyon_weight, 3)}</p>
-                                        <p><strong>H/W 비율:</strong> {formatNumber(evaluationHwRatio, 2)}</p>
-                                        <p><strong>프로파일:</strong> {evaluation.profile_source || 'surface_only'}</p>
-                                        <p><strong>건물 소스:</strong> {evaluation.building_source || urbanFactors.building_source || '-'}</p>
-                                        <p><strong>기상 체인:</strong> {formatSourceChain(evaluation.weather_source_chain || evaluation.weather?.source_chain)}</p>
-                                        <p><strong>건물 체인:</strong> {formatSourceChain(evaluation.building_source_chain || urbanFactors.building_source_chain)}</p>
+                                        <p><strong>건물 높이와 건물 간격의 비율:</strong> {formatNumber(evaluationHwRatio, 2)}</p>
+                                        <p><strong>고도별 기상자료:</strong> {labelKo(evaluation.profile_source)}</p>
+                                        <p><strong>건물 자료:</strong> {labelKo(evaluation.building_source || urbanFactors.building_source)}</p>
+                                        <p><strong>기상 자료 출처:</strong> {formatSourceChain(evaluation.weather_source_chain || evaluation.weather?.source_chain)}</p>
+                                        <p><strong>건물 자료 출처:</strong> {formatSourceChain(evaluation.building_source_chain || urbanFactors.building_source_chain)}</p>
                                         <p><strong>건물 신뢰도:</strong> {formatNumber(evaluation.building_confidence ?? urbanFactors.building_confidence, 2)}</p>
                                     </div>
                                 </div>
@@ -833,9 +835,9 @@ function App() {
                                                     borderColor: getStatusColor(status)
                                                 }}
                                             >
-                                                <div className="drone-type">{type}</div>
+                                                <div className="drone-type">{labelKo(type)}</div>
                                                 <div className="drone-status" style={{ color: getStatusColor(status) }}>
-                                                    {getStatusEmoji(status)} {getStatusLabel(status)}
+                                                    {getStatusEmoji(status)} {judgmentKo(status)}
                                                 </div>
                                             </div>
                                         ))}
@@ -850,7 +852,7 @@ function App() {
                                 </div>
 
                                 <div className="layer-wind-panel">
-                                    <h3>📈 층별풍</h3>
+                                    <h3>📈 고도별 풍속</h3>
                                     {layerWindItems.length ? (
                                         <div className="layer-wind-grid">
                                             {layerWindItems.map((layer, idx) => (
@@ -862,23 +864,23 @@ function App() {
                                             ))}
                                         </div>
                                     ) : (
-                                        <p className="empty-state">층별풍 데이터 없음</p>
+                                        <p className="empty-state">고도별 풍속 자료 없음</p>
                                     )}
                                 </div>
 
                                 <div
                                     className="final-judgment"
                                     style={{
-                                        backgroundColor: `${getStatusColor(evaluation.final_judgment)}24`,
-                                        borderColor: getStatusColor(evaluation.final_judgment)
+                                        backgroundColor: `${getStatusColor(displayJudgment)}24`,
+                                        borderColor: getStatusColor(displayJudgment)
                                     }}
                                 >
-                                    <h2>최종 판정</h2>
+                                    <h2>{evaluation.offline ? '모의 자료 사용' : '최종 판정'}</h2>
                                     <div
                                         className="judgment-result"
-                                        style={{ color: getStatusColor(evaluation.final_judgment) }}
+                                        style={{ color: getStatusColor(displayJudgment) }}
                                     >
-                                        {getStatusEmoji(evaluation.final_judgment)} {getStatusLabel(evaluation.final_judgment)}
+                                        {getStatusEmoji(displayJudgment)} {judgmentKo(displayJudgment)}
                                     </div>
                                 </div>
                             </>
@@ -898,7 +900,7 @@ function App() {
             )}
 
             <footer className="footer">
-                <p>데이터: NOAA SWPC (Kp) | Open-Meteo (기상) | KMA 상층풍 | VWorld 건물정보</p>
+                <p>자료 제공처 안내 · 미국 우주기상예측센터 | 오픈메테오 | 기상청 | 브이월드</p>
                 <p>실제 비행 전 드론원스톱에서 비행금지구역 확인 필수</p>
             </footer>
         </div>

@@ -159,6 +159,7 @@ body {
 }
 
 .map-info {
+  flex-wrap: wrap;
   padding: 12px 15px;
   background: var(--color-surface);
   border-top: 1px solid var(--color-border);
@@ -344,9 +345,7 @@ select:focus-visible {
 .api-status-main span:last-child {
   color: var(--color-text-secondary);
   font-size: 0.78rem;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 
 .api-status-dot {
@@ -631,7 +630,7 @@ select:focus-visible {
 }
 
 .judgment-result {
-  font-size: 2.5rem;
+  font-size: clamp(1.5rem, 7vw, 2.5rem);
   font-weight: 700;
 }
 
@@ -878,6 +877,7 @@ select:focus-visible {
   }
 
   .map-info {
+  flex-wrap: wrap;
     align-items: flex-start;
     flex-direction: column;
   }
@@ -893,4 +893,9 @@ select:focus-visible {
   .form-row {
     grid-template-columns: 1fr;
   }
+}
+
+.header, .tab-label, .gate-reason, .source-details, .building-badge, .result-details, .segment-reason {
+  word-break: keep-all;
+  overflow-wrap: anywhere;
 }
