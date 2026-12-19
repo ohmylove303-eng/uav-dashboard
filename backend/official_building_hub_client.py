@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import os
 import re
@@ -156,10 +157,22 @@ async def _fetch_title_records(query: Dict[str, str], service_key: str) -> List[
         "pageNo": "1",
     }
     timeout = httpx.Timeout(BUILDING_HUB_TIMEOUT_S, connect=min(BUILDING_HUB_TIMEOUT_S, 3.0))
+    deadline = asyncio.get_running_loop().time() + BUILDING_HUB_TIMEOUT_S
     try:
         async with httpx.AsyncClient(timeout=timeout, follow_redirects=True) as client:
             response = await client.get(BUILDING_HUB_TITLE_URL, params=params)
-    except httpx.TimeoutException as error:
+            if (
+                response.status_code == 503
+                and "retry-after" not in response.headers
+                and not _building_hub_gateway_reason(response.text)
+                and deadline - asyncio.get_running_loop().time() > 0.5
+            ):
+                await asyncio.sleep(0.2)
+                response = await asyncio.wait_for(
+                    client.get(BUILDING_HUB_TITLE_URL, params=params),
+                    timeout=deadline - asyncio.get_running_loop().time(),
+                )
+    except (httpx.TimeoutException, asyncio.TimeoutError) as error:
         raise OfficialBuildingRegistryError("molit_building_hub_timeout") from error
     except httpx.HTTPError as error:
         raise OfficialBuildingRegistryError("molit_building_hub_network_error") from error

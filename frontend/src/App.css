@@ -899,3 +899,44 @@ select:focus-visible {
   word-break: keep-all;
   overflow-wrap: anywhere;
 }
+
+.observation-note, .source-details {
+  color: var(--color-text-secondary);
+  font-size: 0.88rem;
+  line-height: 1.6;
+  word-break: keep-all;
+}
+
+.observation-note {
+  margin-bottom: 12px;
+}
+
+.observation-warning {
+  color: #fcd787;
+  margin-top: 12px;
+}
+
+.gate-item:only-child {
+  grid-column: 1 / -1;
+}
+
+.map-container {
+  height: auto;
+  min-height: 400px;
+}
+
+.map-container .map-wrapper {
+  flex: none;
+  height: 340px;
+}
+
+@media (max-width: 600px) {
+  .weather-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+
+  .weather-item {
+    padding: 12px 6px;
+  }
+}

@@ -1,5 +1,6 @@
-import { useState, useCallback } from 'react'
+import { useState, useCallback, useRef, useEffect } from 'react'
 import { judgmentKo, labelKo, reasonKo } from '../korean'
+import { getStatusColor, getStatusEmoji } from '../status'
 import MapView from './MapView'
 import { fetchJson } from '../api'
 import './CorridorSimulation.css'
@@ -50,6 +51,14 @@ function CorridorSimulation({ apiBaseUrl = '' }) {
         droneType: 'DJI Mavic 3'
     })
 
+    const pending = useRef(null)
+    useEffect(() => {
+        setAnalysis(null)
+        setError(null)
+        setLoading(false)
+        return () => pending.current?.abort()
+    }, [pointA, pointB, settings, apiBaseUrl])
+
     // 지도 클릭 핸들러
     const handleMapClick = useCallback((lat, lon) => {
         if (selectingPoint === 'A') {
@@ -70,12 +79,17 @@ function CorridorSimulation({ apiBaseUrl = '' }) {
             return
         }
 
+        pending.current?.abort()
+        const controller = new AbortController()
+        pending.current = controller
+        setAnalysis(null)
         setLoading(true)
         setError(null)
 
         try {
             const data = await fetchJson(apiBaseUrl, '/api/corridor-analysis', {
                 method: 'POST',
+                signal: controller.signal,
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({
                     point_a: pointA,
@@ -86,104 +100,19 @@ function CorridorSimulation({ apiBaseUrl = '' }) {
                 })
             })
 
+            if (controller.signal.aborted) return
+            if (!Array.isArray(data.segments) || data.segments.length !== settings.segmentCount) {
+                throw new Error('invalid_segments')
+            }
             setAnalysis(data)
-        } catch (err) {
-            // 백엔드 연결 실패 시 모의 데이터
-            const mockAnalysis = generateMockAnalysis()
-            setAnalysis(mockAnalysis)
+        } catch {
+            if (!controller.signal.aborted) setError('판단 보류 · 경로 분석 결과를 받지 못했습니다.')
         } finally {
-            setLoading(false)
+            if (!controller.signal.aborted) setLoading(false)
         }
     }
 
-    // 모의 분석 데이터 생성 (백엔드 미구현 대비)
-    const generateMockAnalysis = () => {
-        const distance = pointA && pointB
-            ? Math.sqrt(Math.pow((pointB.lat - pointA.lat) * 111000, 2) + Math.pow((pointB.lon - pointA.lon) * 88000, 2))
-            : 1000
-
-        const routeSeed = Math.abs(
-            Math.sin((pointA.lat + pointA.lon + pointB.lat + pointB.lon + settings.altitude) * 1000)
-        )
-        const segments = []
-        const weatherSourceChain = ['browser_fallback', 'surface_only']
-
-        for (let i = 0; i < settings.segmentCount; i++) {
-            const riskLevel = (Math.sin((i + 1) * 12.9898 + routeSeed * 78.233) + 1) / 2
-            let status = 'GO'
-            if (riskLevel > 0.7) status = 'NO-GO'
-            else if (riskLevel > 0.4) status = 'RESTRICT'
-            const buildingConfidence = Number((0.45 + (1 - riskLevel) * 0.4).toFixed(2))
-            const buildingSourceChain = riskLevel > 0.65
-                ? ['browser_fallback', 'coordinate_based']
-                : ['browser_fallback', 'surface_only']
-
-            segments.push({
-                id: i + 1,
-                start_percent: (i / settings.segmentCount) * 100,
-                end_percent: ((i + 1) / settings.segmentCount) * 100,
-                status,
-                wind_speed: (riskLevel * 8 + 2).toFixed(1),
-                building_height: Math.floor(riskLevel * 30 + 10),
-                building_floors: Math.max(1, Math.round((riskLevel * 30 + 10) / 3.3)),
-                building_confidence: buildingConfidence,
-                building_source: 'browser_fallback',
-                building_profile_source: 'browser_synthetic',
-                building_source_chain: buildingSourceChain,
-                building_canyon_weight: Number((0.35 + 0.65 * buildingConfidence * 0.5).toFixed(3)),
-                fcanyon_raw: Number((1 + 0.3 * Math.min(Math.floor(riskLevel * 30 + 10) / 12, 3)).toFixed(2)),
-                fcanyon_effective: Number((1 + 0.3 * Math.min(Math.floor(riskLevel * 30 + 10) / 12, 3) * (0.35 + 0.65 * buildingConfidence * 0.5)).toFixed(2)),
-                weather_source: 'browser_fallback',
-                weather_source_chain: weatherSourceChain,
-                weather_profile_source: 'surface_only',
-                reason: status === 'GO' ? '모의 조건 충족' :
-                    status === 'RESTRICT' ? '주의 필요 (건물 근접)' : '비행 불가 (고층 건물)'
-            })
-        }
-
-        const goCount = segments.filter(s => s.status === 'GO').length
-        const restrictCount = segments.filter(s => s.status === 'RESTRICT').length
-        const nogoCount = segments.filter(s => s.status === 'NO-GO').length
-
-        let overall = 'GO'
-        if (nogoCount > 0) overall = 'NO-GO'
-        else if (restrictCount > settings.segmentCount / 2) overall = 'RESTRICT'
-
-        return {
-            distance_m: Math.round(distance),
-            flight_time_min: Math.round(distance / 10 / 60 * 10) / 10,
-            overall_judgment: overall,
-            segments,
-            recommended_altitude: settings.altitude + (overall === 'NO-GO' ? 20 : 0),
-            alternative_route: overall === 'NO-GO' ? '우회 경로 권장' : null,
-            weather_source: 'browser_fallback',
-            weather_source_chain: weatherSourceChain,
-            weather_profile_source: 'surface_only',
-            source_chain: weatherSourceChain,
-            stale_cache: false
-        }
-    }
-
-    const displayJudgment = analysis?.weather_source === 'browser_fallback' ? 'HOLD' : analysis?.overall_judgment
-
-    // 위험도 색상
-    const getStatusColor = (status) => {
-        switch (status) {
-            case 'GO': return '#22c55e'
-            case 'RESTRICT': return '#eab308'
-            case 'NO-GO': return '#ef4444'
-            default: return '#6b7280'
-        }
-    }
-
-    const getStatusEmoji = (status) => {
-        switch (status) {
-            case 'GO': return '🟢'
-            case 'RESTRICT': return '🟡'
-            case 'NO-GO': return '🔴'
-            default: return '⚪'
-        }
-    }
+    const displayJudgment = analysis?.official_available === true ? analysis.overall_judgment : 'HOLD'
 
     // 지도 센터 (선택된 지점 기준)
     const mapCenter = pointA || { lat: 37.5665, lon: 126.9780 }
@@ -296,20 +225,26 @@ function CorridorSimulation({ apiBaseUrl = '' }) {
                                     borderColor: getStatusColor(displayJudgment)
                                 }}
                             >
-                                <h3>{analysis.weather_source === 'browser_fallback' ? '모의 자료 사용' : '종합 판정'}</h3>
+                                <h3>비행 경로 모의 분석</h3>
                                 <div className="result-value" style={{ color: getStatusColor(displayJudgment) }}>
                                     {getStatusEmoji(displayJudgment)} {judgmentKo(displayJudgment)}
                                 </div>
                                 <div className="result-details">
                                     <span>📏 거리: {analysis.distance_m}m</span>
                                     <span>⏱️ 예상 비행 시간: {analysis.flight_time_min}분</span>
-                                    <span>📍 권장 고도: {analysis.recommended_altitude}m</span>
+                                    {analysis.official_available && analysis.recommended_altitude != null &&
+                                        <span>📍 권장 고도 {analysis.recommended_altitude}m</span>}
                                 </div>
                                 <div className="result-details">
                                     <span>🌤️ 기상 자료 출처: {formatSourceChain(analysis.weather_source_chain || analysis.weather_source)}</span>
                                     <span>🏙️ 건물 자료 출처: {formatSourceChain(analysis.building_source_chain || analysis.source_chain)}</span>
                                 </div>
-                                {analysis.alternative_route && (
+                                {displayJudgment === 'HOLD' && (
+                                    <p className="alternative-notice">
+                                        {reasonKo(analysis.reason || 'authoritative inputs unavailable')} · 실제 비행 판정에 사용할 수 없습니다.
+                                    </p>
+                                )}
+                                {analysis.official_available && analysis.alternative_route && (
                                     <div className="alternative-notice">
                                         ⚠️ {analysis.alternative_route}
                                     </div>
@@ -318,7 +253,7 @@ function CorridorSimulation({ apiBaseUrl = '' }) {
 
                             {/* 구간별 분석 */}
                             <div className="segments-panel">
-                                <h3>📊 구간별 위험도</h3>
+                                <h3>📊 구간별 모의 분석</h3>
                                 <div className="segments-grid">
                                     {analysis.segments.map(seg => (
                                         <div
@@ -333,9 +268,9 @@ function CorridorSimulation({ apiBaseUrl = '' }) {
                                                 </span>
                                             </div>
                                             <div className="segment-info">
-                                                <small>💨 풍속: {seg.wind_speed}m/s</small>
-                                                <small>🏢 건물: {seg.building_height}m</small>
-                                                <small>🔎 건물 신뢰도: {seg.building_confidence}</small>
+                                                <small>💨 풍속 {seg.wind_speed == null ? '미확인' : seg.wind_speed + ' m/s'}</small>
+                                                <small>🏢 건물 높이 {seg.building_height == null ? '미확인' : seg.building_height + ' m (추정)'}</small>
+                                                <small>🔎 건물 신뢰도 {seg.building_confidence ?? '미확인'}</small>
                                                 <small>🛰️ 건물 자료: {labelKo(seg.building_source)}</small>
                                             </div>
                                             <div className="segment-info">
@@ -350,7 +285,7 @@ function CorridorSimulation({ apiBaseUrl = '' }) {
 
                             {/* 구간별 운용 상태 바 */}
                             <div className="corridor-bar">
-                                <h3>🛤️ 구간별 운용 상태</h3>
+                                <h3>🛤️ 구간별 모의 분석 결과</h3>
                                 <div className="bar-container">
                                     {analysis.segments.map(seg => (
                                         <div

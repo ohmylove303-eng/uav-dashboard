@@ -30,6 +30,8 @@ from evaluation_authority import (
     build_weather_evidence as _build_weather_evidence,
 )
 from urban_canyon import measure_facade_gap
+from surface_reference import fetch_surface_reference
+from vworld_status import is_vworld_key_expired, is_vworld_maintenance
 from official_building_registry import enrich_verified_footprint, service_key_configured as molit_building_hub_key_configured
 
 LOGGER = logging.getLogger(__name__)
@@ -1027,7 +1029,7 @@ def _build_building_evidence(request: EvaluationRequest) -> Dict[str, Any]:
         "available": available,
         "official_available": official_available,
         "status": status,
-        "height_m": request.building_height,
+        "height_m": request.building_height if available else None,
         "source": request.building_source or (source_chain[0] if source_chain else "building_unavailable"),
         "profile_source": request.building_profile_source,
         "source_chain": source_chain,
@@ -1384,6 +1386,13 @@ async def fetch_road_width_evidence(lat: float, lon: float, road_name: Optional[
                 except Exception:
                     last_reason = "network_error"
                     continue
+                location = getattr(response, "headers", {}).get("location", "") if 300 <= response.status_code < 400 else ""
+                if is_vworld_maintenance(response.text, location):
+                    last_reason = "vworld_maintenance"
+                    break
+                if is_vworld_key_expired(response.text):
+                    last_reason = "vworld_key_expired"
+                    break
                 if response.status_code != 200:
                     last_reason = f"upstream_status_{response.status_code}"
                     continue
@@ -1418,6 +1427,8 @@ async def fetch_road_width_evidence(lat: float, lon: float, road_name: Optional[
                 selected["source_chain"] = ["vworld_wfs", selected.get("source", "official_road_right_of_way"), VWORLD_ROAD_LAYER]
                 selected["reason"] = "official_road_right_of_way" if selected.get("official_available") else "official_road_lanes_estimate"
                 return selected
+            if last_reason in ("vworld_maintenance", "vworld_key_expired"):
+                break
 
     return {
         "available": False,
@@ -3245,11 +3256,22 @@ async def get_canyon_width_api(
     )
     return _attach_api_contract(evidence, selection_id)
 
+def _public_weather(weather: Dict[str, Any]) -> Dict[str, Any]:
+    """Keep internal calculation defaults out of unavailable observation reports."""
+    if weather.get("available") is not False:
+        return weather
+    hidden = (set(_default_weather_fields()) - {"profile_source"}) | {
+        "wind_speed_surface", "wind_direction_surface", "gust_speed_surface",
+    }
+    return {key: None if key in hidden else value for key, value in weather.items()}
+
+
 @app.get("/api/weather")
 async def get_weather_api(
     lat: float = 37.5665,
     lon: float = 126.9780,
     selection_id: Optional[SelectionId] = None,
+    include_reference: bool = False,
 ):
     w = await fetch_weather_safe(lat, lon, selection_id=selection_id)
     kp = await fetch_kp_index_safe()
@@ -3277,9 +3299,13 @@ async def get_weather_api(
         upper_air_available=bool(upper_air),
         wind_profiler_available=bool(wind_profiler),
     )
+    reference = None
+    if include_reference and selection_id and not weather_evidence.get("authoritative"):
+        reference = await fetch_surface_reference(lat, lon, selection_id)
     return _attach_api_contract(
         {
-            "weather": w,
+            "weather": _public_weather(w),
+            "reference_observation": reference,
             "weather_evidence": weather_evidence,
             "source_chain": weather_evidence.get("source_chain", []),
             "reason": weather_evidence.get("reason"),
@@ -3518,9 +3544,9 @@ async def evaluate_flight(request: EvaluationRequest):
             wind_profiler,
             altitude_max_m=profile_max_altitude,
             step_m=5
-        )
+        ) if weather_evidence.get("authoritative") and (upper_air or wind_profiler) else []
         urban_factors = {
-            "H": request.building_height,
+            "H": request.building_height if building_evidence.get("official_available") else None,
             "W": canyon_evidence.get("facade_gap_m"),
             "H_W_ratio": round(hw_ratio, 2) if hw_ratio is not None else None,
             "official_road_right_of_way_width_m": road_evidence.get("official_road_right_of_way_width_m"),
@@ -3546,7 +3572,7 @@ async def evaluate_flight(request: EvaluationRequest):
         return EvaluationResponse(
             timestamp=datetime.now().isoformat(),
             location={"lat": request.latitude, "lon": request.longitude},
-            weather=weather,
+            weather=_public_weather(weather),
             urban_factors=urban_factors,
             gates=gates,
             final_judgment=JudgmentLevel.HOLD,
@@ -3584,7 +3610,7 @@ async def evaluate_flight(request: EvaluationRequest):
                 "wind_direction_deg": round(selected_layer["wind_direction_deg"], 1),
                 "wind_speed_mps": round(selected_layer["wind_speed_mps"], 2),
                 "density": weather.get("upper_air_density")
-            } if selected_layer else None,
+            } if selected_layer and profile_layers else None,
             profile_layers=profile_layers,
             building_evidence=building_evidence,
             road_evidence=road_evidence,
@@ -3719,6 +3745,22 @@ async def analyze_corridor(request: CorridorAnalysisRequest):
     weather_source_chain = weather.get("source_chain", [])
     segments = []
 
+    if weather.get("available") is False or weather.get("stale_cache"):
+        reason = weather.get("reason") or "weather_unavailable"
+        return {
+            "distance_m": round(total_distance), "flight_time_min": round(total_distance / 600, 1),
+            "overall_judgment": JudgmentLevel.HOLD.value, "official_available": False,
+            "recommended_altitude": None, "alternative_route": None,
+            "weather_source": weather.get("source"), "weather_source_chain": weather_source_chain,
+            "building_source_chain": [], "reason": reason,
+            "segments": [
+                {"id": idx + 1, "status": JudgmentLevel.HOLD.value, "reason": reason,
+                 "wind_speed": None, "ews": None, "building_height": None, "building_confidence": None,
+                 "building_source": "unavailable", "weather_source_chain": weather_source_chain}
+                for idx in range(segment_count)
+            ],
+        }
+
     for idx in range(segment_count):
         start_ratio = idx / segment_count
         end_ratio = (idx + 1) / segment_count
@@ -3804,7 +3846,10 @@ async def analyze_corridor(request: CorridorAnalysisRequest):
     return {
         "distance_m": round(total_distance),
         "flight_time_min": round(total_distance / 10 / 60, 1),
-        "overall_judgment": overall.value,
+        "overall_judgment": JudgmentLevel.HOLD.value,
+        "simulation_judgment": overall.value,
+        "official_available": False,
+        "reason": "building_height_heuristic",
         "segments": segments,
         "recommended_altitude": round(recommended_altitude, 1),
         "alternative_route": "고층/강풍 구간 우회 권장" if overall == JudgmentLevel.NO_GO else None,
@@ -3926,7 +3971,7 @@ try:
         lon: float,
         selection_id: Optional[str] = None,
     ) -> Dict[str, Any]:
-        footprint = await lookup_building_footprint(lat, lon)
+        footprint = await lookup_building_footprint(lat, lon, official_only=selection_id is not None)
         enriched = await enrich_verified_footprint(footprint)
         if selection_id is None:
             return enriched

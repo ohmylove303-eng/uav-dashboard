@@ -221,6 +221,25 @@ test("requires the server-only Render authorization token", async () => {
   assert.equal(payload.receipt.selection_id, selectionId);
 });
 
+test("accepts the separate Cloudflare-internal token without changing the external token", async () => {
+  const internalEnv = {
+    ...env,
+    UAV_API_INTERNAL_TOKEN: "cloudflare-internal-token",
+  };
+  const response = await makeWorker().fetch(
+    new Request(bridgeUrl, {
+      headers: { authorization: "Bearer cloudflare-internal-token" },
+    }),
+    internalEnv,
+  );
+  const payload = await response.json();
+
+  assert.equal(response.status, 200);
+  assert.equal(payload.available, true);
+  assert.equal(payload.official_available, true);
+  assert.equal(payload.source, "official_gis_bridge_receipt");
+});
+
 test("requires a valid selection UUID before querying official geometry", async () => {
   let upstreamCalls = 0;
   const worker = createWorker({
@@ -508,4 +527,141 @@ test("redacts arbitrary transport exception messages", async () => {
     payload.upstream_attempts.every(({ outcome }) => outcome === "upstream_request_failed"),
     true,
   );
+});
+
+function runWfsProbe(fetchImpl, options = {}) {
+  return createWorker({ fetchImpl, ...options }).fetch(
+    new Request(bridgeUrl, { headers: { authorization: "Bearer server-only-token" } }),
+    env,
+  ).then((response) => response.json());
+}
+
+test("recognizes VWorld key expiration on both WFS hosts without retrying or echoing details", async () => {
+  for (const body of [
+    '<ServiceExceptionReport><ServiceException code="EXPIRE_KEY">secret</ServiceException></ServiceExceptionReport>',
+    "<html><script>alert('인증키 사용기간이 만료되었습니다. secret');</script></html>",
+    JSON.stringify({ response: { error: { code: "EXPIRE_KEY", text: "secret" } } }),
+  ]) {
+    let calls = 0;
+    const result = await runWfsProbe(async () => {
+      calls++;
+      return new Response(body);
+    });
+    assert.equal(result.reason, "building_key_expired");
+    assert.equal(result.facade_gap_m, null);
+    assert.equal(result.official_available, false);
+    assert.equal(calls, 1);
+    assert.equal(JSON.stringify(result).includes("secret"), false);
+  }
+});
+
+test("stops at a VWorld maintenance redirect or notice without following or leaking it", async () => {
+  for (const notice of [
+    () => Response.redirect("https://www.vworld.kr/notice/serviceNotice.html?key=do-not-return", 302),
+    () => new Response("<html><h1>브이월드 서비스 중단안내</h1>시스템 점검 do-not-return</html>"),
+  ]) {
+    let count = 0;
+    let redirect;
+    const result = await runWfsProbe(async (_url, options) => {
+      count++;
+      redirect = options.redirect;
+      return notice();
+    });
+    assert.equal(result.reason, "building_upstream_maintenance");
+    assert.equal(redirect, "manual");
+    assert.equal(count, 1);
+    assert.equal(result.official_available, false);
+    assert.equal(result.facade_gap_m, null);
+    assert.equal(result.receipt.selection_id, selectionId);
+    assert.deepEqual(result.upstream_attempts, [{ source_origin: "vworld_map_wfs", outcome: "upstream_maintenance" }]);
+    assert.equal(JSON.stringify(result).includes("do-not-return"), false);
+  }
+});
+
+test("does not treat unrelated redirects, HTML or a building name as a maintenance notice", async () => {
+  for (const notice of [
+    () => Response.redirect("https://other.example/notice/serviceNotice.html", 302),
+    () => new Response("<html>점검</html>"),
+  ]) {
+    const result = await runWfsProbe(async () => notice());
+    assert.equal(result.upstream_attempts.length, 3);
+    assert.ok(!result.reason.includes("maintenance"));
+  }
+  const named = structuredClone(buildingFeatures);
+  named.features[0].properties.buld_nm = "브이월드 서비스 중단안내 시스템 점검";
+  const result = await runWfsProbe(async (url) => Response.json(
+    url.searchParams.get("TYPENAME") === "lt_c_spbd" ? named : roadFeatures,
+  ));
+  assert.equal(result.available, true);
+});
+
+test("distinguishes a road outage and does not retry a provider-wide notice", async () => {
+  let calls = 0;
+  const result = await runWfsProbe(async () => ++calls === 1
+    ? Response.json(buildingFeatures)
+    : Response.redirect("https://www.vworld.kr/notice/serviceNotice.html", 302));
+  assert.equal(calls, 2);
+  assert.equal(result.reason, "road_upstream_maintenance");
+  assert.equal(result.effective_canyon_width_m, null);
+});
+
+test("aborts stalled requests within a shared budget and keeps timeout diagnostics safe", async () => {
+  let aborts = 0;
+  const result = await runWfsProbe((_url, { signal }) => new Promise((resolve, reject) => {
+    const timer = setTimeout(() => resolve(new Response("late response", { status: 504 })), 200);
+    signal?.addEventListener("abort", () => {
+      clearTimeout(timer);
+      aborts++;
+      reject(new Error("timeout?key=do-not-return"));
+    });
+  }), { budgetMs: 40 });
+  assert.ok(aborts > 0);
+  assert.equal(result.reason, "building_upstream_timeout");
+  assert.ok(result.upstream_attempts.every(({ outcome }) => outcome === "upstream_timeout"));
+  assert.equal(JSON.stringify(result).includes("do-not-return"), false);
+});
+
+test("unrecognized 200 JSON falls through to the next WFS request instead of looking like an empty map", async () => {
+  let count = 0;
+  const result = await runWfsProbe(async () => {
+    count++;
+    if (count === 1) return Response.json({ error: { message: "undocumented failure" } });
+    return Response.json(count === 2 ? buildingFeatures : roadFeatures);
+  });
+  assert.equal(result.available, true);
+  assert.equal(count, 3);
+});
+
+test("rejects missing and blank coordinates before reaching the provider", async () => {
+  for (const param of ["lat", "lon"]) {
+    const url = new URL(bridgeUrl);
+    for (const missing of [null, " "]) {
+      if (missing === null) url.searchParams.delete(param);
+      else url.searchParams.set(param, missing);
+      const response = await makeWorker().fetch(
+        new Request(url, { headers: { authorization: "Bearer server-only-token" } }), env,
+      );
+      assert.equal(response.status, 400);
+    }
+  }
+});
+
+test("an exhausted budget does not record a request that never left the Worker", async () => {
+  let count = 0;
+  const payload = await runWfsProbe(async () => { count++; }, { budgetMs: 0 });
+  assert.equal(count, 0);
+  assert.equal(payload.reason, "building_upstream_timeout");
+  assert.equal(payload.upstream_attempts, undefined);
+});
+
+test("a stalled Map WFS request still permits recovery through API WFS", async () => {
+  let calls = 0;
+  const result = await runWfsProbe(async (_url, { signal }) => {
+    calls++;
+    if (calls > 1) return Response.json(calls === 2 ? buildingFeatures : roadFeatures);
+    return new Promise((_, reject) => signal.addEventListener("abort", () => reject(new Error("cancelled"))));
+  });
+  assert.equal(result.official_available, true);
+  assert.equal(result.source_chain[1], "vworld_api_wfs");
+  assert.equal(calls, 3);
 });

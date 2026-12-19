@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import MapView from './components/MapView'
 import CorridorSimulation from './components/CorridorSimulation'
 import {
@@ -8,8 +8,12 @@ import {
     normalizeApiBaseUrl,
     saveApiBaseUrl
 } from './api'
-import { getStatusColor, getStatusEmoji, getWorstStatus } from './status'
+import { getStatusColor, getStatusEmoji } from './status'
 import { judgmentKo, labelKo, reasonKo } from './korean'
+import {
+    selectionAt, selectionQuery, evaluationBody, matchesEvaluation,
+    verifiedBuilding, displayWeather, formatNumber
+} from './selection'
 import './App.css'
 
 const TABS = [
@@ -27,16 +31,6 @@ const DRONE_SPECS = {
 
 const DRONE_MODELS = Object.keys(DRONE_SPECS)
 
-function toNumber(value, fallback = 0) {
-    const parsed = Number(value)
-    return Number.isFinite(parsed) ? parsed : fallback
-}
-
-function formatNumber(value, digits = 1, fallback = '-') {
-    const parsed = Number(value)
-    return Number.isFinite(parsed) ? parsed.toFixed(digits) : fallback
-}
-
 function normalizeSourceChain(sourceChain) {
     if (Array.isArray(sourceChain)) {
         return sourceChain.map(item => String(item).trim()).filter(Boolean)
@@ -52,235 +46,61 @@ function normalizeSourceChain(sourceChain) {
     return []
 }
 
-function combineSourceChains(...chains) {
-    const merged = []
-    const seen = new Set()
-
-    chains.flatMap(normalizeSourceChain).forEach(item => {
-        if (seen.has(item)) return
-        seen.add(item)
-        merged.push(item)
-    })
-
-    return merged
-}
-
 function formatSourceChain(sourceChain) {
     const normalized = normalizeSourceChain(sourceChain)
     return normalized.length ? normalized.map(labelKo).join(' · ') : '-'
 }
 
-function resolveBuildingConfidence(...values) {
-    const numbers = values
-        .map(value => Number(value))
-        .filter(value => Number.isFinite(value))
-
-    if (!numbers.length) {
-        return null
-    }
-
-    return Number((numbers.reduce((sum, value) => sum + value, 0) / numbers.length).toFixed(2))
-}
-
-function buildBuildingProvenance(heightData, footprintData) {
-    const heightSourceChain = normalizeSourceChain(heightData?.source_chain)
-    const footprintSourceChain = normalizeSourceChain(footprintData?.source_chain)
-    const sourceChain = combineSourceChains(heightSourceChain, footprintSourceChain)
-    const buildingSource = footprintData?.available
-        ? footprintData?.source || heightData?.source || 'building_profile'
-        : heightData?.source || footprintData?.source || 'building_profile'
-    const buildingProfileSource = heightData?.profile_source || footprintData?.profile_source || 'coordinate_based'
-    const confidence = resolveBuildingConfidence(
-        heightData?.building_confidence ?? heightData?.confidence,
-        footprintData?.building_confidence ?? footprintData?.confidence
-    )
-
-    return {
-        ...(heightData || {}),
-        footprint: footprintData || null,
-        building_source: buildingSource,
-        building_profile_source: buildingProfileSource,
-        building_source_chain: sourceChain,
-        building_confidence: confidence,
-        confidence: confidence ?? heightData?.confidence ?? footprintData?.confidence ?? null,
-        source_chain: sourceChain,
-        source: buildingSource,
-        profile_source: buildingProfileSource
-    }
-}
-
-function createFallbackWeather() {
-    return {
-        wind_speed: 5.0,
-        gust_speed: 8.0,
-        wind_direction: 0,
-        visibility: 10.0,
-        precipitation_prob: 10,
-        weather_code: 0,
-        temperature: 20,
-        humidity: 50,
-        cloud_cover: 20,
-        kp_index: 3.0,
-        source: 'browser_fallback',
-        source_chain: ['browser_fallback'],
-        profile_source: 'surface_only',
-        stale_cache: false
-    }
-}
-
-function buildClientEvaluation(location, formData, weatherInput, buildingInput) {
-    const weather = {
-        ...createFallbackWeather(),
-        ...(weatherInput || {}),
-        source: weatherInput?.source || 'browser_fallback'
-    }
-    const buildingSourceChain = combineSourceChains(
-        buildingInput?.building_source_chain,
-        buildingInput?.building_source,
-        buildingInput?.building_profile_source
-    )
-    const buildingSource = buildingInput?.building_source || 'browser_fallback'
-    const buildingProfileSource = buildingInput?.building_profile_source || 'surface_only'
-    const buildingConfidence = Number.isFinite(Number(buildingInput?.building_confidence))
-        ? Number(buildingInput.building_confidence)
-        : Number.isFinite(Number(buildingInput?.confidence))
-            ? Number(buildingInput.confidence)
-            : 0.72
-
-    const spec = DRONE_SPECS[formData.drone_model] || DRONE_SPECS['DJI Mavic 3']
-    const buildingHeight = Math.max(0, toNumber(formData.building_height, 25))
-    const streetWidth = Math.max(1, toNumber(formData.street_width, 15))
-    const missionAltitude = Math.max(5, toNumber(formData.mission_altitude, 30))
-    const hwRatio = buildingHeight / streetWidth
-    const fcanyonRaw = 1 + 0.3 * Math.min(hwRatio, 3)
-    const sourceQuality = buildingSourceChain.some(item => item.includes('vworld_wfs'))
-        ? 1
-        : buildingSourceChain.some(item => item.includes('footprint_cache'))
-            ? 0.92
-            : buildingSourceChain.some(item => item.includes('osm_fallback'))
-                ? 0.75
-                : buildingSourceChain.some(item => item.includes('coordinate_based') || item.includes('building_height_heuristic'))
-                    ? 0.65
-                    : buildingSourceChain.some(item => item.includes('browser_synthetic') || item.includes('browser_fallback') || item.includes('client_fallback'))
-                        ? 0.5
-                        : 0.65
-    const buildingWeight = 0.35 + 0.65 * Math.max(0, Math.min(1, buildingConfidence)) * sourceQuality
-    const fcanyon = 1 + (fcanyonRaw - 1) * buildingWeight
-    const alignFactor = { 일치: 1.3, 직각: 0.9, 불명: 1.1 }[formData.wind_alignment] || 1
-    const windSpeed = Math.max(0, toNumber(weather.wind_speed, 5))
-    const gustSpeed = Math.max(0, toNumber(weather.gust_speed, 8))
-    const visibility = Math.max(0, toNumber(weather.visibility, 10))
-    const rainProb = Math.max(0, toNumber(weather.precipitation_prob, 10))
-    const ews = windSpeed * fcanyon * 1.2 * 1.3 * alignFactor
-    const effectiveGust = gustSpeed * 1.3
-    const gate0Reasons = []
-
-    if (formData.no_fly_zone) gate0Reasons.push('비행금지구역')
-    if (formData.crowd_area) gate0Reasons.push('인파밀집지역')
-    if (rainProb >= 70) gate0Reasons.push(`강수확률 높음(${Math.round(rainProb)}%)`)
-    if (toNumber(weather.weather_code, 0) >= 51) gate0Reasons.push('현재 비/눈')
-
-    const gate0Status = gate0Reasons.length ? 'NO-GO' : 'GO'
-    const gpsCount = toNumber(formData.gps_locked, 0)
-    const glonassCount = toNumber(formData.glonass_locked, 0)
-    const gate1Status = gpsCount >= 8 && glonassCount >= 4 ? 'GO' : 'NO-GO'
-    const gate2Status = visibility >= 3 ? 'GO' : visibility < 1 ? 'NO-GO' : 'RESTRICT'
-    const gate3Status = ews <= spec.wind * 0.8 ? 'GO' : ews <= spec.wind ? 'RESTRICT' : 'NO-GO'
-    const gate4Status = effectiveGust <= spec.gust ? 'GO' : 'NO-GO'
-
-    const gates = [
-        {
-            gate: 'Gate0',
-            status: gate0Status,
-            reason: gate0Reasons.length ? gate0Reasons.join(' / ') : '비행 방해 요소 없음'
-        },
-        {
-            gate: 'Gate1',
-            status: gate1Status,
-            reason: gate1Status === 'GO'
-                ? `양호 (GPS:${gpsCount}, GLO:${glonassCount})`
-                : `위성신호 부족 (GPS:${gpsCount}, GLO:${glonassCount})`,
-            threshold: 'GPS 8+, GLO 4+'
-        },
-        {
-            gate: 'Gate2',
-            status: gate2Status,
-            reason: gate2Status === 'GO'
-                ? `시정 양호 (${formatNumber(visibility)}km)`
-                : gate2Status === 'RESTRICT'
-                    ? `안개 주의 (${formatNumber(visibility)}km)`
-                    : `시야 미확보 (${formatNumber(visibility)}km)`,
-            threshold: '3km'
-        },
-        {
-            gate: 'Gate3',
-            status: gate3Status,
-            reason: `빌딩풍 ${formatNumber(ews)}m/s vs 한계 ${spec.wind}m/s`,
-            value: Number(ews.toFixed(2)),
-            threshold: String(spec.wind)
-        },
-        {
-            gate: 'Gate4',
-            status: gate4Status,
-            reason: `순간돌풍 ${formatNumber(effectiveGust)}m/s vs 한계 ${spec.gust}m/s`,
-            value: Number(effectiveGust.toFixed(2)),
-            threshold: String(spec.gust)
-        }
+function WeatherPanel({ weather }) {
+    const reference = weather?.reference === true
+    const source = reference ? '기상청 지상 관측 · 참고용' : weather?.source ? labelKo(weather.source) : null
+    const readings = [
+        ['풍속', weather?.wind_speed, ' m/s', 1],
+        ['풍향', weather?.wind_direction, '°', 0],
+        ['가시거리', weather?.visibility, ' km', 1],
+        ['기온', weather?.temperature, '°C', 1],
+        ['돌풍', weather?.gust_speed, ' m/s', 1],
+        ['강수 확률', weather?.precipitation_prob, '%', 0],
     ]
-
-    const maxLayerAltitude = Math.max(50, Math.min(200, Math.ceil(missionAltitude / 5) * 5))
-    const profileLayers = Array.from({ length: Math.floor(maxLayerAltitude / 5) + 1 }, (_, index) => {
-        const altitude = index * 5
-        const layerWind = windSpeed * (1 + Math.min(altitude, 200) * 0.003)
-        const temperature = toNumber(weather.temperature, 20) - 0.0065 * altitude
-
-        return {
-            height_m: altitude,
-            wind_speed_mps: Number(layerWind.toFixed(2)),
-            wind_direction_deg: toNumber(weather.wind_direction, 0),
-            temperature_c: Number(temperature.toFixed(1)),
-            density: Number((1.225 * Math.exp(-altitude / 8434.5)).toFixed(3))
-        }
-    })
-
-    return {
-        timestamp: new Date().toISOString(),
-        location: { lat: location.lat, lon: location.lon },
-        weather,
-        urban_factors: {
-            H: buildingHeight,
-            W: streetWidth,
-            H_W_ratio: Number(hwRatio.toFixed(2)),
-            Fcanyon: Number(fcanyon.toFixed(2)),
-            Fcanyon_raw: Number(fcanyonRaw.toFixed(2)),
-            building_canyon_weight: Number(buildingWeight.toFixed(3)),
-            building_source: buildingSource,
-            building_profile_source: buildingProfileSource,
-            building_source_chain: buildingSourceChain,
-            building_confidence: Number(buildingConfidence.toFixed(2)),
-            alignment_factor: alignFactor,
-            mission_altitude: missionAltitude
-        },
-        gates,
-        final_judgment: getWorstStatus(gates.map(gate => gate.status)),
-        ews: Number(ews.toFixed(2)),
-        drone_spec: spec,
-        source: 'client_fallback',
-        source_chain: combineSourceChains(weather.source_chain, buildingSourceChain),
-        weather_source_chain: normalizeSourceChain(weather.source_chain),
-        building_source: buildingSource,
-        building_profile_source: buildingProfileSource,
-        building_source_chain: buildingSourceChain,
-        building_confidence: Number(buildingConfidence.toFixed(2)),
-        profile_source: 'browser_synthetic',
-        selected_layer: profileLayers.find(layer => layer.height_m === Math.round(missionAltitude / 5) * 5) || profileLayers[0],
-        profile_layers: profileLayers,
-        offline: true
-    }
+    return (
+        <div className="weather-panel" aria-live="polite">
+            <div className="panel-heading">
+                <h3>🌤️ 기상 정보</h3>
+                {source && <span>{source}</span>}
+            </div>
+            {!weather ? <p className="empty-state">기상 정보를 불러오는 중입니다.</p>
+                : weather.unavailable ? <p className="empty-state">{reasonKo(weather.reason)} · 현재 표시할 관측값이 없습니다.</p>
+                : <>
+                    {reference && <p className="observation-note">
+                        {weather.station} 관측소 · 선택 지점에서 {formatNumber(weather.distance, 2)} km · {' '}
+                        <time dateTime={weather.observed}>{new Date(weather.observed).toLocaleString('ko-KR', {
+                            timeZone: 'Asia/Seoul', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false
+                        })} (한국 시각)</time>
+                    </p>}
+                    <div className="weather-grid">
+                        {readings.map(([label, value, unit, digits]) => (
+                            <div key={label} className="weather-item">
+                                <span className="label">{label}</span>
+                                <span className="value">{Number.isFinite(value) ? formatNumber(value, digits) + unit : '—'}</span>
+                            </div>
+                        ))}
+                    </div>
+                    <div className="source-details">
+                        {reference ? <p className="observation-warning">
+                            {reasonKo(weather.reason)}. 인근 관측소의 참고 자료이며 비행 판정에 사용하지 않습니다.
+                        </p> : <>
+                            <p><strong>자료 출처</strong> {formatSourceChain(weather.source_chain)}</p>
+                            <p><strong>고도별 기상자료</strong> {labelKo(weather.profile_source)}</p>
+                            <p><strong>지자기 지수</strong> {formatNumber(weather.kp_index)}</p>
+                        </>}
+                    </div>
+                </>}
+        </div>
+    )
 }
 
 function getLayerWindItems(evaluation) {
-    if (!evaluation) return []
+    if (evaluation?.weather_evidence?.authoritative !== true) return []
 
     if (Array.isArray(evaluation.profile_layers) && evaluation.profile_layers.length) {
         return evaluation.profile_layers.map(layer => ({
@@ -319,7 +139,8 @@ function App() {
         message: '서버 연결 확인 중'
     })
 
-    const [location, setLocation] = useState({ lat: 37.5665, lon: 126.9780 })
+    const [location, setLocation] = useState(() => selectionAt(37.5662952, 126.9779451))
+    const pendingEvaluation = useRef(null)
     const [weather, setWeather] = useState(null)
     const [evaluation, setEvaluation] = useState(null)
     const [loading, setLoading] = useState(false)
@@ -328,8 +149,6 @@ function App() {
     const [buildingLoading, setBuildingLoading] = useState(false)
 
     const [formData, setFormData] = useState({
-        building_height: 25,
-        street_width: 15,
         wind_alignment: '직각',
         mission_altitude: 30,
         no_fly_zone: false,
@@ -346,124 +165,94 @@ function App() {
         }))
     }
 
-    const checkApiHealth = useCallback(async (baseUrl) => {
-        setApiHealth(prev => ({
-            status: prev.status === 'online' ? 'checking' : prev.status,
-            message: '서버 연결 확인 중'
-        }))
+    const handleLocationSelect = (lat, lon) => {
+        setLocation(selectionAt(lat, lon))
+    }
 
-        try {
-            await fetchJson(baseUrl, '/api/kp')
-            setApiHealth({
-                status: 'online',
-                message: '서버 응답 확인'
-            })
-        } catch {
-            setApiHealth({
-                status: 'offline',
-                message: '서버 연결 실패 · 임시 자료 표시 중'
-            })
-        }
-    }, [])
-
-    const fetchWeather = useCallback(async (latArg, lonArg, baseUrl = apiBaseUrl) => {
-        const targetLat = latArg ?? location.lat
-        const targetLon = lonArg ?? location.lon
-
-        try {
-            const data = await fetchJson(
-                baseUrl,
-                `/api/weather?lat=${encodeURIComponent(targetLat)}&lon=${encodeURIComponent(targetLon)}`
-            )
-            setWeather(data.weather)
-            setApiHealth({
-                status: 'online',
-                message: '서버 응답 확인'
-            })
-        } catch {
-            setWeather(createFallbackWeather())
-            setApiHealth({
-                status: 'offline',
-                message: '기상자료 수신 실패 · 임시값 표시 중'
-            })
-        }
-    }, [apiBaseUrl, location.lat, location.lon])
-
-    const handleLocationSelect = useCallback(async (lat, lon) => {
-        setLocation({ lat, lon })
-        fetchWeather(lat, lon)
+    useEffect(() => {
+        let active = true
+        let refresh
+        const controller = new AbortController()
+        const options = { signal: controller.signal }
+        const params = selectionQuery(location)
+        setWeather(null)
+        setBuildingInfo(null)
         setBuildingLoading(true)
+        setApiHealth({ status: 'checking', message: '서버 연결 확인 중' })
 
-        try {
-            const [heightResult, footprintResult] = await Promise.allSettled([
-                fetchJson(
-                    apiBaseUrl,
-                    `/api/building-height?lat=${encodeURIComponent(lat)}&lon=${encodeURIComponent(lon)}`
-                ),
-                fetchJson(
-                    apiBaseUrl,
-                    `/api/building-footprint?lat=${encodeURIComponent(lat)}&lon=${encodeURIComponent(lon)}`
-                )
-            ])
-
-            const heightData = heightResult.status === 'fulfilled' ? heightResult.value : null
-            const footprintData = footprintResult.status === 'fulfilled' ? footprintResult.value : null
-            const mergedBuilding = (heightData || footprintData)
-                ? buildBuildingProvenance(heightData, footprintData)
-                : null
-
-            setBuildingInfo(mergedBuilding)
-            if (Number.isFinite(Number(mergedBuilding?.estimated_height_m))) {
-                setFormData(prev => ({
-                    ...prev,
-                    building_height: mergedBuilding.estimated_height_m
-                }))
+        const loadWeather = async () => {
+            try {
+                const data = await fetchJson(apiBaseUrl, '/api/weather?' + params + '&include_reference=true', options)
+                if (!active) return
+                const shown = displayWeather(data, location)
+                if (!shown) throw new Error('selection_mismatch')
+                setWeather(shown)
+                setApiHealth({ status: 'online', message: '서버 응답 확인' })
+                if (shown.reference) {
+                    const remaining = Date.parse(shown.observed) + 3600000 - Date.now()
+                    refresh = setTimeout(() => {
+                        setWeather(null)
+                        loadWeather()
+                    }, Math.max(0, remaining))
+                } else if (shown.unavailable) {
+                    refresh = setTimeout(loadWeather, 5 * 60000)
+                }
+            } catch {
+                if (!active) return
+                setWeather({ unavailable: true, reason: 'weather_unavailable' })
+                setApiHealth({ status: 'offline', message: '기상자료 수신 실패' })
+                refresh = setTimeout(loadWeather, 60000)
             }
-        } catch {
-            setBuildingInfo(null)
-        } finally {
-            setBuildingLoading(false)
         }
-    }, [apiBaseUrl, fetchWeather])
+        loadWeather()
+        fetchJson(apiBaseUrl, '/api/building-height?' + params, options)
+            .then(data => {
+                if (active && data?.selection_id === location.selection_id) setBuildingInfo(data)
+            })
+            .catch(() => {
+                if (active) setBuildingInfo({ reason: 'official_building_unavailable' })
+            })
+            .finally(() => { if (active) setBuildingLoading(false) })
+        return () => {
+            active = false
+            clearTimeout(refresh)
+            controller.abort()
+        }
+    }, [apiBaseUrl, location])
+
+    useEffect(() => {
+        setLoading(false)
+        setEvaluation(null)
+        setError(null)
+        return () => pendingEvaluation.current?.abort()
+    }, [apiBaseUrl, location, formData])
 
     const performEvaluation = async () => {
+        pendingEvaluation.current?.abort()
+        const controller = new AbortController()
+        pendingEvaluation.current = controller
         setLoading(true)
         setError(null)
-
+        setEvaluation(null)
         try {
             const data = await fetchJson(apiBaseUrl, '/api/evaluate', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                    latitude: location.lat,
-                    longitude: location.lon,
-                    ...formData,
-                    building_source: buildingInfo?.building_source || buildingInfo?.source || null,
-                    building_profile_source: buildingInfo?.building_profile_source || buildingInfo?.profile_source || null,
-                    building_source_chain: normalizeSourceChain(buildingInfo?.building_source_chain || buildingInfo?.source_chain),
-                    building_confidence: Number.isFinite(Number(buildingInfo?.building_confidence))
-                        ? Number(buildingInfo.building_confidence)
-                        : Number.isFinite(Number(buildingInfo?.confidence))
-                            ? Number(buildingInfo.confidence)
-                            : null
-                })
+                signal: controller.signal,
+                body: JSON.stringify(evaluationBody(location, formData))
             })
-
+            if (controller.signal.aborted) return
+            if (!matchesEvaluation(data, location)) {
+                setError('판단 보류 · 선택 지점과 판정 자료의 일치 여부를 확인할 수 없습니다.')
+                return
+            }
             setEvaluation(data)
-            setApiHealth({
-                status: 'online',
-                message: '서버 응답 확인'
-            })
-        } catch (err) {
-            const fallbackEvaluation = buildClientEvaluation(location, formData, weather, buildingInfo)
-            setEvaluation(fallbackEvaluation)
-            setError(null)
-            setApiHealth({
-                status: 'offline',
-                message: '판정 서버 연결 실패 · 모의 결과 표시 중'
-            })
+            setApiHealth({ status: 'online', message: '판정 서버 응답 확인' })
+        } catch {
+            if (controller.signal.aborted) return
+            setError('판단 보류 · 서버에서 판정 결과를 받지 못했습니다. 입력값과 서버 연결을 확인해 주세요.')
         } finally {
-            setLoading(false)
+            if (!controller.signal.aborted) setLoading(false)
         }
     }
 
@@ -485,12 +274,6 @@ function App() {
         setError(null)
     }
 
-    useEffect(() => {
-        setApiBaseDraft(apiBaseUrl)
-        checkApiHealth(apiBaseUrl)
-        fetchWeather(location.lat, location.lon, apiBaseUrl)
-    }, [apiBaseUrl])
-
     const apiLabel = {
         checking: '확인 중',
         online: '연결됨',
@@ -498,21 +281,17 @@ function App() {
     }[apiHealth.status]
 
     const apiBaseDisplay = normalizeApiBaseUrl(apiBaseUrl) || '기본 서버'
-    const hValue = toNumber(formData.building_height, 0)
-    const wValue = Math.max(1, toNumber(formData.street_width, 1))
-    const hwRatio = hValue / wValue
+    const officialBuilding = verifiedBuilding(buildingInfo, location)
+    const height = evaluation
+        ? (evaluation.building_evidence?.official_available ? evaluation.urban_factors?.H : null)
+        : (officialBuilding ? buildingInfo.estimated_height_m : null)
+    const gap = evaluation?.canyon_evidence?.official_available ? evaluation.canyon_evidence.facade_gap_m : null
     const layerWindItems = getLayerWindItems(evaluation)
-    const droneJudgments = evaluation?.drone_judgments
-        ? Object.entries(evaluation.drone_judgments)
-        : evaluation
-            ? [[formData.drone_model, evaluation.final_judgment]]
-            : []
-    const displayJudgment = evaluation?.offline ? 'HOLD' : evaluation?.final_judgment
+    const droneJudgments = evaluation ? [[formData.drone_model, evaluation.final_judgment]] : []
+    const displayJudgment = evaluation?.final_judgment
     const selectedSpec = evaluation?.drone_spec || DRONE_SPECS[formData.drone_model]
     const urbanFactors = evaluation?.urban_factors || {}
-    const evaluationHwRatio = urbanFactors.H_W_ratio ?? (
-        toNumber(urbanFactors.W, 0) > 0 ? toNumber(urbanFactors.H, 0) / toNumber(urbanFactors.W, 1) : null
-    )
+    const evaluationHwRatio = height > 0 && gap > 0 ? urbanFactors.H_W_ratio : null
 
     return (
         <div className="app">
@@ -585,54 +364,34 @@ function App() {
 
                             <div className="map-info">
                                 <span>📍 {location.lat.toFixed(4)}, {location.lon.toFixed(4)}</span>
-                                {buildingInfo && (
-                                    <>
-                                        <span className="building-badge">
-                                            🏢 {buildingInfo.zoning_type} · {buildingInfo.estimated_floors}층 예측
-                                        </span>
-                                        <span className="building-badge">
-                                            🛰️ {labelKo(buildingInfo.building_source || buildingInfo.source)} · 신뢰도 {formatNumber(buildingInfo.building_confidence ?? buildingInfo.confidence, 2)}
-                                        </span>
-                                    </>
-                                )}
+                                <span className="building-badge">
+                                    {buildingLoading ? '건물 조회 중…' : officialBuilding
+                                        ? '공식 높이 확인' + (buildingInfo.estimated_floors ? ' · ' + buildingInfo.estimated_floors + '층' : '')
+                                        : reasonKo(buildingInfo?.reason || 'official_building_unavailable')}
+                                </span>
                             </div>
                         </div>
 
                         <div className="input-form">
                             <h3>🏙️ 현장 정보</h3>
-
                             <div className="form-row">
                                 <label>
-                                    건물 높이
-                                    <div className="input-with-hint">
-                                        <input
-                                            type="number"
-                                            min="0"
-                                            value={formData.building_height}
-                                            onChange={event => setNumberField('building_height', event.target.value)}
-                                        />
-                                        <span>m</span>
-                                    </div>
-                                    {buildingLoading && <small className="hint">예측 중...</small>}
+                                    공식 건물 높이
+                                    <strong>{height > 0 ? formatNumber(height) + ' m' : '미확인'}</strong>
                                 </label>
                                 <label>
-                                    도로 폭
-                                    <div className="input-with-hint">
-                                        <input
-                                            type="number"
-                                            min="1"
-                                            value={formData.street_width}
-                                            onChange={event => setNumberField('street_width', event.target.value)}
-                                        />
-                                        <span>m</span>
-                                    </div>
+                                    맞은편 건물까지의 간격
+                                    <strong>{gap > 0 ? formatNumber(gap, 2) + ' m' : evaluation ? '미확인' : '판정 시 조회'}</strong>
                                 </label>
                             </div>
-
+                            {officialBuilding && <div className="form-row">
+                                <label>용적률<strong>{buildingInfo.far_percent == null ? '미확인' : formatNumber(buildingInfo.far_percent, 2) + '%'}</strong></label>
+                                <label>건폐율<strong>{buildingInfo.bcr_percent == null ? '미확인' : formatNumber(buildingInfo.bcr_percent, 2) + '%'}</strong></label>
+                            </div>}
                             <div className="form-row">
                                 <label>
-                                    건물 높이와 도로 폭의 비율
-                                    <strong>{formatNumber(hwRatio, 2)}</strong>
+                                    건물 높이와 간격의 비율
+                                    <strong>{formatNumber(evaluationHwRatio, 2)}</strong>
                                 </label>
                                 <label>
                                     골목과 바람의 방향
@@ -731,57 +490,10 @@ function App() {
                     </section>
 
                     <section className="right-panel">
-                        <div className="weather-panel">
-                            <div className="panel-heading">
-                                <h3>🌤️ 기상 정보</h3>
-                                {weather?.source && <span>{labelKo(weather.source)}</span>}
-                            </div>
-                            {weather ? (
-                                <>
-                                    <div className="weather-grid">
-                                        <div className="weather-item">
-                                            <span className="label">풍속</span>
-                                            <span className="value">{formatNumber(weather.wind_speed)} m/s</span>
-                                        </div>
-                                        <div className="weather-item">
-                                            <span className="label">돌풍</span>
-                                            <span className="value">{formatNumber(weather.gust_speed)} m/s</span>
-                                        </div>
-                                        <div className="weather-item">
-                                            <span className="label">가시거리</span>
-                                            <span className="value">{formatNumber(weather.visibility)} km</span>
-                                        </div>
-                                        <div className="weather-item">
-                                            <span className="label">강수 확률</span>
-                                            <span className="value">{formatNumber(weather.precipitation_prob, 0)}%</span>
-                                        </div>
-                                        <div className="weather-item">
-                                            <span className="label">지자기 지수</span>
-                                            <span className="value">{formatNumber(weather.kp_index, 1)}</span>
-                                        </div>
-                                        <div className="weather-item">
-                                            <span className="label">기온</span>
-                                            <span className="value">{formatNumber(weather.temperature, 0)}°C</span>
-                                        </div>
-                                    </div>
-                                    <div className="source-details">
-                                        <p><strong>자료 출처:</strong> {formatSourceChain(weather.source_chain)}</p>
-                                        <p><strong>고도별 기상자료:</strong> {labelKo(weather.profile_source)}</p>
-                                    </div>
-                                </>
-                            ) : (
-                                <p className="empty-state">기상 정보를 불러오는 중입니다.</p>
-                            )}
-                        </div>
+                        <WeatherPanel weather={weather} />
 
                         {evaluation && (
                             <>
-                                {evaluation.offline && (
-                                    <div className="offline-panel">
-                                        서버 연결이 끊겨 임시 자료를 사용했습니다. 실제 운용 판단에 사용할 수 없습니다.
-                                    </div>
-                                )}
-
                                 <div className="gates-panel">
                                     <h3>🚦 항목별 판정 결과</h3>
                                     <div className="gates-grid">
@@ -819,7 +531,7 @@ function App() {
                                         <p><strong>건물 자료:</strong> {labelKo(evaluation.building_source || urbanFactors.building_source)}</p>
                                         <p><strong>기상 자료 출처:</strong> {formatSourceChain(evaluation.weather_source_chain || evaluation.weather?.source_chain)}</p>
                                         <p><strong>건물 자료 출처:</strong> {formatSourceChain(evaluation.building_source_chain || urbanFactors.building_source_chain)}</p>
-                                        <p><strong>건물 신뢰도:</strong> {formatNumber(evaluation.building_confidence ?? urbanFactors.building_confidence, 2)}</p>
+                                        <p><strong>건물 신뢰도:</strong> {evaluation.building_evidence?.official_available ? formatNumber(evaluation.building_confidence, 2) : '미확인'}</p>
                                     </div>
                                 </div>
 
@@ -875,7 +587,7 @@ function App() {
                                         borderColor: getStatusColor(displayJudgment)
                                     }}
                                 >
-                                    <h2>{evaluation.offline ? '모의 자료 사용' : '최종 판정'}</h2>
+                                    <h2>최종 판정</h2>
                                     <div
                                         className="judgment-result"
                                         style={{ color: getStatusColor(displayJudgment) }}
@@ -887,7 +599,7 @@ function App() {
                         )}
 
                         {error && (
-                            <div className="error-panel">
+                            <div className="error-panel" role="alert">
                                 {error}
                             </div>
                         )}
@@ -896,7 +608,7 @@ function App() {
             )}
 
             {activeTab === 'corridor' && (
-                <CorridorSimulation apiBaseUrl={apiBaseUrl} />
+                <CorridorSimulation key={apiBaseUrl} apiBaseUrl={apiBaseUrl} />
             )}
 
             <footer className="footer">

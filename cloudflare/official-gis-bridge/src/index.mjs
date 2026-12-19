@@ -13,6 +13,8 @@ const SAFE_UPSTREAM_OUTCOMES = new Set([
   "domain_rejected",
   "key_expired",
   "service_exception",
+  "upstream_maintenance",
+  "upstream_timeout",
   "upstream_invalid_json",
   "upstream_request_failed",
 ]);
@@ -32,7 +34,13 @@ function authorizationMatches(value, token) {
   return difference === 0;
 }
 
+function bridgeAuthorizationMatches(value, env) {
+  return authorizationMatches(value, env.OFFICIAL_GIS_BRIDGE_TOKEN)
+    || authorizationMatches(value, env.UAV_API_INTERNAL_TOKEN);
+}
+
 function finiteCoordinate(value, minimum, maximum) {
+  if (value === null || !value.trim()) return null;
   const parsed = Number(value);
   return Number.isFinite(parsed) && parsed >= minimum && parsed <= maximum ? parsed : null;
 }
@@ -51,7 +59,7 @@ function structuredServiceReason(payload) {
   ].filter((value) => typeof value === "string").map((value) => value.trim().toUpperCase());
   if (codes.some((code) => code === "INVALID_KEY" || code === "UNREGISTERED_KEY")) return "key_unregistered";
   if (codes.includes("INVALID_DOMAIN")) return "domain_rejected";
-  if (codes.some((code) => code === "EXPIRED_KEY" || code === "KEY_EXPIRED")) return "key_expired";
+  if (codes.some((code) => ["EXPIRE_KEY", "EXPIRED_KEY", "KEY_EXPIRED"].includes(code))) return "key_expired";
   return null;
 }
 
@@ -323,19 +331,37 @@ function parseJsonOrFixedJsonp(text, callbackName) {
   }
 }
 
-async function fetchJson(fetchImpl, url, referer, source, jsonpCallback = null) {
+function isMaintenanceRedirect(response) {
+  if (response.status < 300 || response.status >= 400) return false;
+  try {
+    const target = new URL(response.headers.get("location"));
+    return target.origin === "https://www.vworld.kr" && target.pathname === "/notice/serviceNotice.html";
+  } catch {
+    return false;
+  }
+}
+
+async function fetchJson(fetchImpl, url, referer, source, jsonpCallback, signal) {
   const headers = { accept: "application/json", "user-agent": "uav-official-gis-bridge/1.0" };
   if (referer) headers.referer = referer;
-  const response = await fetchImpl(url, { headers });
+  const response = await fetchImpl(url, { headers, redirect: "manual", signal });
+  if (isMaintenanceRedirect(response)) throw new Error(`${source}_upstream_maintenance`);
   const text = await response.text();
   const parsed = parseJsonOrFixedJsonp(text, jsonpCallback);
   const structuredReason = structuredServiceReason(parsed);
-  if (response.ok && parsed !== null && !structuredReason) return parsed;
+  if (response.ok && Array.isArray(parsed?.features) && !structuredReason) return parsed;
+  if (parsed === null && /^\s*<(?:!doctype\s+html|html)\b/i.test(text)
+      && text.includes("브이월드 서비스 중단안내") && text.includes("시스템 점검")) {
+    throw new Error(`${source}_upstream_maintenance`);
+  }
   const safeResponseReason = (() => {
+    if (parsed !== null) return null;
     const value = text.slice(0, 4096).toUpperCase();
     if (value.includes("INVALID_KEY") || value.includes("등록되지 않은 인증키")) return "key_unregistered";
     if (value.includes("INVALID_DOMAIN") || value.includes("등록되지 않은 도메인")) return "domain_rejected";
-    if (value.includes("EXPIRED") && value.includes("KEY")) return "key_expired";
+    if (/<SERVICEEXCEPTION\b[^>]*\bCODE\s*=\s*["'](?:EXPIRE_KEY|EXPIRED_KEY|KEY_EXPIRED)["']/.test(value)
+        || /인증키(?: 사용기간)?[이가] 만료되었습니다/.test(value)
+        || (value.includes("EXPIRED") && value.includes("KEY"))) return "key_expired";
     if (value.includes("SERVICEEXCEPTION")) return "service_exception";
     return null;
   })();
@@ -410,36 +436,43 @@ function roadRequests(lat, lon, env) {
   });
 }
 
-async function fetchOfficialWfsJson(fetchImpl, requests, referer, source) {
+async function fetchOfficialWfsJson(fetchImpl, requests, referer, source, deadline) {
   const upstreamAttempts = [];
   for (const request of requests) {
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) break;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), Math.min(remaining, 2200));
     try {
       const requestReferer = request.sourceOrigin === "vworld_map_wfs" ? referer : null;
       return {
-        payload: await fetchJson(fetchImpl, request.url, requestReferer, source, request.jsonpCallback),
+        payload: await fetchJson(fetchImpl, request.url, requestReferer, source, request.jsonpCallback, controller.signal),
         sourceOrigin: request.sourceOrigin,
         coordinateReferenceSystem: request.coordinateReferenceSystem,
       };
     } catch (error) {
       const message = error instanceof Error ? error.message : "upstream_request_failed";
       const rawOutcome = message.startsWith(`${source}_`) ? message.slice(source.length + 1) : "upstream_request_failed";
-      const outcome = safeUpstreamOutcome(rawOutcome);
+      const outcome = controller.signal.aborted ? "upstream_timeout" : safeUpstreamOutcome(rawOutcome);
       upstreamAttempts.push({ source_origin: request.sourceOrigin, outcome });
+      if (outcome === "upstream_maintenance" || outcome === "key_expired" || Date.now() >= deadline) break;
+    } finally {
+      clearTimeout(timer);
     }
   }
-  const finalOutcome = upstreamAttempts.at(-1)?.outcome ?? "upstream_request_failed";
+  const finalOutcome = upstreamAttempts.at(-1)?.outcome ?? "upstream_timeout";
   const failure = new Error(`${source}_${finalOutcome}`);
   failure.upstreamAttempts = upstreamAttempts;
   throw failure;
 }
 
-async function canyonEvidence(lat, lon, roadNameValue, selectionId, targetIdentifier, env, fetchImpl) {
+async function canyonEvidence(lat, lon, roadNameValue, selectionId, targetIdentifier, env, fetchImpl, deadline) {
   if (!env.VWORLD_DATA_API_KEY || !env.VWORLD_REFERER) return unavailable("missing_vworld_data_api_key", null, null, [], selectionId);
   let buildingResult;
   let roadResult;
   try {
-    buildingResult = await fetchOfficialWfsJson(fetchImpl, buildingRequests(lat, lon, env), env.VWORLD_REFERER, "building");
-    roadResult = await fetchOfficialWfsJson(fetchImpl, roadRequests(lat, lon, env), env.VWORLD_REFERER, "road");
+    buildingResult = await fetchOfficialWfsJson(fetchImpl, buildingRequests(lat, lon, env), env.VWORLD_REFERER, "building", deadline);
+    roadResult = await fetchOfficialWfsJson(fetchImpl, roadRequests(lat, lon, env), env.VWORLD_REFERER, "road", deadline);
   } catch (error) {
     const upstreamAttempts = error instanceof Error && Array.isArray(error.upstreamAttempts) ? error.upstreamAttempts : [];
     return unavailable(error instanceof Error ? error.message : "upstream_request_failed", null, null, upstreamAttempts, selectionId);
@@ -502,7 +535,8 @@ async function canyonEvidence(lat, lon, roadNameValue, selectionId, targetIdenti
   };
 }
 
-export function createWorker({ fetchImpl = fetch } = {}) {
+// Keep both geometry lookups inside the backend's six-second bridge timeout.
+export function createWorker({ fetchImpl = fetch, budgetMs = 4800 } = {}) {
   return {
     async fetch(request, env) {
       const url = new URL(request.url);
@@ -510,7 +544,7 @@ export function createWorker({ fetchImpl = fetch } = {}) {
       if (url.pathname === "/health") return json({ status: "ok", service: "official-gis-bridge" });
       if (url.pathname !== "/api/canyon-width") return json({ error: "not_found" }, 404);
       const requestedSelectionId = url.searchParams.get("selection_id");
-      if (!authorizationMatches(request.headers.get("authorization"), env.OFFICIAL_GIS_BRIDGE_TOKEN)) {
+      if (!bridgeAuthorizationMatches(request.headers.get("authorization"), env)) {
         return json(
           unavailable(
             "official_gis_bridge_authorization_required",
@@ -529,7 +563,7 @@ export function createWorker({ fetchImpl = fetch } = {}) {
       if (!validSelectionId(selectionId)) return json(unavailable("invalid_selection_id"), 400);
       const targetIdentifier = requestedTargetIdentifier(url);
       if (!targetIdentifier) return json(unavailable("invalid_target_identifier", null, null, [], selectionId), 400);
-      return json(await canyonEvidence(lat, lon, url.searchParams.get("road_name"), selectionId, targetIdentifier, env, fetchImpl));
+      return json(await canyonEvidence(lat, lon, url.searchParams.get("road_name"), selectionId, targetIdentifier, env, fetchImpl, Date.now() + budgetMs));
     },
   };
 }

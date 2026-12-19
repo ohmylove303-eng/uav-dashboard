@@ -1,7 +1,7 @@
 from pathlib import Path
 import sys
 import unittest
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 
 BACKEND_ROOT = Path(__file__).resolve().parents[1]
@@ -15,6 +15,7 @@ class FakeResponse:
     def __init__(self, *, status_code: int, text: str, json_data=None):
         self.status_code = status_code
         self.text = text
+        self.headers = {}
         self.json_data = json_data
 
     def json(self):
@@ -38,6 +39,42 @@ class FakeAsyncClient:
 
 
 class OfficialBuildingHubClientTests(unittest.IsolatedAsyncioTestCase):
+    async def test_single_retry_for_temporary_gateway_outage_reuses_the_exact_title_query(self):
+        client = FakeAsyncClient(None)
+        client.get = AsyncMock(side_effect=[
+            FakeResponse(status_code=503, text="temporarily unavailable"),
+            FakeResponse(status_code=200, text="", json_data={"body": {"item": [{"heit": "53.5"}]}}),
+        ])
+        with patch.object(official_building_hub_client.httpx, "AsyncClient", return_value=client):
+            rows = await official_building_hub_client._fetch_title_records({"bun": "0031"}, "server-only-key")
+        self.assertEqual(rows, [{"heit": "53.5"}])
+        self.assertEqual(client.get.await_count, 2)
+        self.assertEqual(client.get.await_args_list[0], client.get.await_args_list[1])
+
+    async def test_never_retries_denial_quota_or_retry_after_and_stops_after_two_503s(self):
+        for status, text, headers, count in (
+            (401, "not authorized", {}, 1),
+            (403, "access denied", {}, 1),
+            (502, "bad gateway", {}, 1),
+            (429, "quota", {}, 1),
+            (503, "LIMITED_NUMBER_OF_SERVICE_REQUESTS_EXCEEDS_ERROR", {}, 1),
+            (503, "unavailable", {"retry-after": "30"}, 1),
+            (503, "unavailable", {}, 2),
+        ):
+            with self.subTest(status=status, attempts=count):
+                response = FakeResponse(status_code=status, text=text)
+                response.headers = headers
+                client = FakeAsyncClient(response)
+                client.get = AsyncMock(return_value=response)
+                with (
+                    patch.object(official_building_hub_client.httpx, "AsyncClient", return_value=client),
+                    self.assertLogs(official_building_hub_client.LOGGER, level="WARNING") as logs,
+                    self.assertRaises(official_building_hub_client.OfficialBuildingRegistryError),
+                ):
+                    await official_building_hub_client._fetch_title_records({}, "server-only-key")
+                self.assertEqual(client.get.await_count, count)
+                self.assertNotIn("server-only-key", str(logs.output))
+
     def test_existing_building_hub_key_alias_is_recognized(self):
         with patch.dict(
             official_building_hub_client.os.environ,

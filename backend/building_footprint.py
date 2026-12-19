@@ -21,6 +21,8 @@ import urllib.parse
 import urllib.request
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
+from vworld_status import is_vworld_key_expired, is_vworld_maintenance
+
 
 VWORLD_WFS_ENDPOINT = "https://api.vworld.kr/req/wfs"
 VWORLD_MAP_WFS_ENDPOINT = "https://map.vworld.kr/js/wfs.do"
@@ -783,6 +785,10 @@ def _fetch_text_with_retries_sync(
     raise RuntimeError("footprint_fetch_failed")
 
 
+class VWorldUnavailable(Exception):
+    """A provider-wide WFS error also affects the fallback endpoint."""
+
+
 def _fetch_official_building_collection_payload_sync(
     api_key: str,
     type_name: str,
@@ -828,6 +834,10 @@ def _fetch_official_building_collection_payload_sync(
                 retries=1,
                 endpoint=endpoint,
             )
+            if is_vworld_maintenance(payload_text):
+                raise VWorldUnavailable("vworld_maintenance")
+            if is_vworld_key_expired(payload_text):
+                raise VWorldUnavailable("vworld_key_expired")
             payload = json.loads(payload_text)
             if isinstance(payload, dict) and isinstance(payload.get("features"), list):
                 return payload, source_origin
@@ -1099,14 +1109,14 @@ async def lookup_official_building_collection(
             _build_mercator_bbox(lat, lon, radius_m=radius_m),
             max(25, min(max_features, 200)),
         )
-    except RuntimeError:
+    except (VWorldUnavailable, RuntimeError) as error:
         return {
             "available": False,
             "official_available": False,
             "features": [],
             "source": "vworld_wfs",
             "source_chain": ["vworld_wfs"],
-            "reason": "official_building_collection_request_failed",
+            "reason": str(error) if isinstance(error, VWorldUnavailable) else "official_building_collection_request_failed",
         }
 
     raw_features = payload.get("features") if isinstance(payload, dict) else []
@@ -1148,7 +1158,7 @@ async def lookup_official_building_collection(
     }
 
 
-async def lookup_building_footprint(lat: float, lon: float) -> Dict[str, Any]:
+async def lookup_building_footprint(lat: float, lon: float, *, official_only: bool = False) -> Dict[str, Any]:
     api_key = _resolve_vworld_api_key()
     preferred_type_name = os.getenv("VWORLD_WFS_TYPENAME")
 
@@ -1164,6 +1174,8 @@ async def lookup_building_footprint(lat: float, lon: float) -> Dict[str, Any]:
 
     async def get_osm_fallback() -> Optional[Dict[str, Any]]:
         nonlocal osm_fallback
+        if official_only:
+            return None
         if osm_fallback is not None:
             return osm_fallback
         osm_fallback = await asyncio.to_thread(_lookup_osm_fallback_sync, lat, lon)

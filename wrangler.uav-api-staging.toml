@@ -1,0 +1,27 @@
+name = "uav-api-staging"
+main = "cloudflare/uav-api-staging/src/index.mjs"
+compatibility_date = "2026-08-31"
+workers_dev = true
+
+[vars]
+GIT_COMMIT = "8736027379d91f593417d82dbb578a1cac3aba14"
+UAV_ENVIRONMENT = "staging"
+VWORLD_REFERER = "https://uav-vercel.pages.dev/"
+OFFICIAL_GIS_BRIDGE_URL = "https://uav-api-staging.cctvmonitor-live.workers.dev/__internal/official-gis/canyon-width"
+
+[[services]]
+binding = "OFFICIAL_GIS_BRIDGE"
+service = "uav-official-gis-bridge"
+
+[[containers]]
+max_instances = 1
+class_name = "UavApiContainer"
+image = "./Dockerfile.uav-api-staging"
+
+[[durable_objects.bindings]]
+name = "UAV_API_CONTAINER"
+class_name = "UavApiContainer"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["UavApiContainer"]

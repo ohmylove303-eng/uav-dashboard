@@ -1,0 +1,12 @@
+{
+  "name": "uav-api-staging",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test test/*.test.mjs",
+    "deploy": "wrangler deploy --config ../../wrangler.uav-api-staging.toml"
+  },
+  "dependencies": {
+    "@cloudflare/containers": "0.3.7"
+  }
+}

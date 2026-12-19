@@ -8,6 +8,36 @@ import building_footprint
 
 
 class OfficialBuildingMapWfsTests(unittest.TestCase):
+    def test_expired_key_stops_both_wfs_calls(self):
+        for notice in (
+            '<ServiceException code="EXPIRE_KEY">secret</ServiceException>',
+            "<html><script>alert('인증키 사용기간이 만료되었습니다. secret');</script></html>",
+            '{"response":{"error":{"code":"EXPIRE_KEY","text":"secret"}}}',
+        ):
+            with (
+                patch.object(building_footprint, "_resolve_vworld_api_key", return_value="server-only-key"),
+                patch.object(building_footprint, "_fetch_text_with_retries_sync", return_value=notice) as fetch,
+            ):
+                result = asyncio.run(building_footprint.lookup_official_building_collection(37.5663, 126.9780))
+            self.assertEqual(result["reason"], "vworld_key_expired")
+            self.assertFalse(result["official_available"])
+            self.assertEqual(result["features"], [])
+            self.assertNotIn("secret", str(result))
+            fetch.assert_called_once()
+
+    def test_maintenance_stops_before_second_lookup_and_keeps_fields_empty(self):
+        notice = "<!DOCTYPE HTML><html><h1>브이월드 서비스 중단안내</h1>시스템 점검 secret</html>"
+        with (
+            patch.object(building_footprint, "_resolve_vworld_api_key", return_value="server-only-key"),
+            patch.object(building_footprint, "_fetch_text_with_retries_sync", return_value=notice) as fetch,
+        ):
+            result = asyncio.run(building_footprint.lookup_official_building_collection(37.5663, 126.9780))
+        self.assertEqual(result["reason"], "vworld_maintenance")
+        self.assertFalse(result["official_available"])
+        self.assertEqual(result["features"], [])
+        self.assertNotIn("secret", str(result))
+        fetch.assert_called_once()
+
     def test_map_wfs_collection_uses_mercator_and_returns_wgs84_rings(self):
         payload = {
             "type": "FeatureCollection",

@@ -47,6 +47,36 @@ class RoadWidthRouteTests(unittest.TestCase):
     def setUp(self):
         self.client = TestClient(main.app)
 
+    def test_expired_key_stops_before_widening_the_search(self):
+        _FakeAsyncClient.calls = []
+        _FakeAsyncClient.responses = [_FakeResponse(200, '<ServiceException code="EXPIRE_KEY">secret</ServiceException>')]
+        with patch.object(main, "_vworld_api_key", return_value="server-only-key"), patch.object(
+            main.httpx, "AsyncClient", _FakeAsyncClient
+        ):
+            result = self.client.get("/api/road-width", params={"lat": 37.5663, "lon": 126.9780}).json()
+        self.assertEqual(result["reason"], "vworld_key_expired")
+        self.assertEqual(len(_FakeAsyncClient.calls), 1)
+        self.assertFalse(result["official_available"])
+        self.assertIsNone(result["width_m"])
+        self.assertNotIn("secret", str(result))
+
+    def test_maintenance_redirect_stops_before_widening_the_search(self):
+        redirect = _FakeResponse(302, "")
+        redirect.headers = {"location": "https://www.vworld.kr/notice/serviceNotice.html?key=secret"}
+        notice = _FakeResponse(200, "<html>브이월드 서비스 중단안내 시스템 점검 secret</html>")
+        for outage in (redirect, notice):
+            _FakeAsyncClient.calls = []
+            _FakeAsyncClient.responses = [outage]
+            with patch.object(main, "_vworld_api_key", return_value="server-only-key"), patch.object(
+                main.httpx, "AsyncClient", _FakeAsyncClient
+            ):
+                result = self.client.get("/api/road-width", params={"lat": 37.5663, "lon": 126.9780}).json()
+            self.assertEqual(result["reason"], "vworld_maintenance")
+            self.assertEqual(len(_FakeAsyncClient.calls), 1)
+            self.assertFalse(result["official_available"])
+            self.assertIsNone(result["width_m"])
+            self.assertNotIn("secret", str(result))
+
     def test_api_wfs_request_uses_registered_host_without_scheme_or_path(self):
         request_url = main._build_vworld_wfs_request_url(
             {"url": "https://api.vworld.kr/req/wfs", "mode": "api"},

@@ -1,0 +1,48 @@
+FROM node:20-alpine AS frontend-build
+
+WORKDIR /app
+
+COPY frontend/package*.json ./frontend/
+WORKDIR /app/frontend
+RUN npm ci
+
+WORKDIR /app
+COPY frontend ./frontend
+COPY scripts ./scripts
+RUN node scripts/build-frontend.mjs
+
+FROM python:3.11-slim AS backend
+
+LABEL io.uav.internal-bridge-generation="1"
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1
+
+WORKDIR /app/backend
+
+COPY backend/requirements.txt ./
+RUN pip install --no-cache-dir -r requirements.txt
+
+COPY backend/ ./
+
+# The staging image is pinned to the verified release cache, never to a
+# user-modified working-tree cache entry.
+RUN python - <<'PY'
+import hashlib
+import pathlib
+import urllib.request
+
+commit = "8736027379d91f593417d82dbb578a1cac3aba14"
+expected_sha256 = "a152f285b5423ef65e8c770bb3f55eaec6cd504beb2c15f0f86216d0d28d42c5"
+url = f"https://raw.githubusercontent.com/ohmylove303-eng/uav-dashboard/{commit}/backend/static/footprint_cache.json"
+payload = urllib.request.urlopen(url, timeout=20).read()
+if hashlib.sha256(payload).hexdigest() != expected_sha256:
+    raise SystemExit("verified footprint cache checksum mismatch")
+pathlib.Path("static/footprint_cache.json").write_bytes(payload)
+PY
+
+COPY --from=frontend-build /app/backend/static/ ./static/
+
+EXPOSE 10000
+
+CMD ["sh", "-c", "uvicorn main:app --host 0.0.0.0 --port ${PORT:-10000}"]
