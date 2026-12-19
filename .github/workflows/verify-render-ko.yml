@@ -1,0 +1,44 @@
+name: Verify Korean Render staging
+on:
+  push:
+    branches: [verify-render-ko-20261219]
+    paths: [.github/workflows/verify-render-ko.yml]
+permissions: {}
+jobs:
+  public-check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - name: Verify revision, Korean assets and public readiness
+        run: |
+          python3 - <<'PY'
+          import json, urllib.request, time
+          origin = 'https://uav-dashboard-staging.onrender.com'
+          def read(path):
+              req = urllib.request.Request(origin + path, headers={'User-Agent': 'UAV-Staging-Verification/1.0', 'Cache-Control': 'no-cache'})
+              with urllib.request.urlopen(req, timeout=60) as r:
+                  assert r.status == 200 and r.url.startswith(origin+'/')
+                  return r.read().decode('utf-8')
+          def health():
+              data = json.loads(read('/health'))
+              print('CHECK revision', data.get('deployment_revision'), 'KMA configured', data.get('kma_configured'), flush=True)
+              assert data['status'] == 'ok' and data['deployment_revision'] == '2b5281875b1d'
+          for n in range(5):
+              try:
+                  health()
+                  break
+              except Exception as e:
+                  if n == 4: raise
+                  print('waiting', type(e).__name__, flush=True)
+                  time.sleep(10)
+          page = read('/')
+          assert '도시지역 드론 운용 판단체계' in page and '/static/assets/app.js' in page
+          assert '.judgment-result' in read('/static/assets/app.css')
+          js = read('/static/assets/app.js').lower()
+          for phrase in ('판단 보류', '운용 가능', '공식 자료 확인', '비행 경로 모의 분석', '모의 자료 사용', '최종 판정'):
+              assert phrase in js or json.dumps(phrase)[1:-1] in js, phrase
+          print('VERIFIED Korean title, CSS and six labels')
+          gis = json.loads(read('/api/official-gis/readiness'))
+          print('CHECK GIS',gis.get('configuration_status'))
+          health()
+          PY
