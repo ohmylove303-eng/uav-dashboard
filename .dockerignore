@@ -16,3 +16,8 @@ frontend/__pycache__
 *.log
 *.env
 *.local
+
+pages/
+.wrangler/
+**/.env.*
+**/.dev.vars*

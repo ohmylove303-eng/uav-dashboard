@@ -1,0 +1,62 @@
+{
+  "$id": "https://uav-vercel.test/schemas/road-width-evidence.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "type": {
+      "const": "road_width_evidence"
+    },
+    "fixture_origin": {
+      "type": "string",
+      "minLength": 1
+    },
+    "selection_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "correlation_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "status": {
+      "$ref": "https://uav-vercel.test/schemas/common-evidence.schema.json#/$defs/evidenceStatus"
+    },
+    "road_name": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "width_m": {
+      "type": [
+        "number",
+        "null"
+      ]
+    },
+    "lane_count": {
+      "type": [
+        "integer",
+        "null"
+      ]
+    },
+    "official_available": {
+      "type": "boolean"
+    },
+    "provenance": {
+      "$ref": "https://uav-vercel.test/schemas/common-evidence.schema.json#/$defs/provenance"
+    }
+  },
+  "required": [
+    "type",
+    "fixture_origin",
+    "selection_id",
+    "correlation_id",
+    "status",
+    "road_name",
+    "width_m",
+    "lane_count",
+    "official_available",
+    "provenance"
+  ]
+}

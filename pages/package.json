@@ -1,0 +1,15 @@
+{
+  "name": "uav-vercel-harness",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "prepare:pages": "node scripts/prepare-pages-stage.mjs",
+    "test:adapter-parity": "npm run prepare:pages && node tests/contracts/adapter-parity-runner.mjs",
+    "validate:evidence": "node tests/contracts/validate-evidence-fixtures.mjs",
+    "test:harness": "npm run prepare:pages && node tests/contracts/pages-stage-runtime-artifact.mjs && npm run validate:evidence && node tests/contracts/app-services-runtime-targets.mjs && node tests/contracts/worker-cache-provenance.mjs && node tests/contracts/stage-state-source-contract.mjs && node tests/contracts/deployment-target.mjs && node tests/contracts/stage-state-behavior.mjs && node tests/contracts/route-behavior.mjs && node tests/contracts/registry-selection.mjs"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.61.1",
+    "ajv": "8.20.0"
+  }
+}

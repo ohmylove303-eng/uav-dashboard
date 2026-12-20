@@ -49,3 +49,15 @@ build
 .codex
 backend/static/assets/
 backend/static/drone.svg
+
+# Local providers and build outputs
+.wrangler/
+.env.*
+*.env
+.dev.vars*
+*.local
+pages/.pages-stage/
+pages/.omo/
+pages/tests/contracts/artifacts/
+pages/official-footprint-cache.json
+pages/vworld.local.js

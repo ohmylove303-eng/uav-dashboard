@@ -1,0 +1,65 @@
+{
+  "$id": "https://uav-vercel.test/schemas/urban-input-quality.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "type": {
+      "const": "urban_input_quality"
+    },
+    "selection_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "correlation_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "status": {
+      "type": "string",
+      "enum": [
+        "pass",
+        "hold"
+      ]
+    },
+    "evaluated_at": {
+      "$ref": "https://uav-vercel.test/schemas/common-evidence.schema.json#/$defs/timestamp"
+    },
+    "prerequisite_statuses": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "building_selection": {
+          "$ref": "https://uav-vercel.test/schemas/common-evidence.schema.json#/$defs/evidenceStatus"
+        },
+        "road_width": {
+          "$ref": "https://uav-vercel.test/schemas/common-evidence.schema.json#/$defs/evidenceStatus"
+        },
+        "weather": {
+          "$ref": "https://uav-vercel.test/schemas/common-evidence.schema.json#/$defs/evidenceStatus"
+        }
+      },
+      "required": [
+        "building_selection",
+        "road_width",
+        "weather"
+      ]
+    },
+    "hold_reasons": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    }
+  },
+  "required": [
+    "type",
+    "selection_id",
+    "correlation_id",
+    "status",
+    "evaluated_at",
+    "prerequisite_statuses",
+    "hold_reasons"
+  ]
+}

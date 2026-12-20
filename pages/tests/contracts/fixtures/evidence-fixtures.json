@@ -1,0 +1,576 @@
+{
+  "fixture_version": "2026-07-11-wave1",
+  "fixture_origin": "synthetic_contract_matrix",
+  "discovery_targets": [
+    {
+      "name": "seoul_city_hall_cache_candidate",
+      "source_path": "official-footprint-cache.json",
+      "match": {
+        "display_name": "서울특별시청"
+      }
+    },
+    {
+      "name": "gimpo_receipt_backed_apartment",
+      "source_path": "official-footprint-cache.json",
+      "match": {
+        "buld_nm": "김포한강엘에이치솔터마을2단지",
+        "buld_nm_dc": "213동"
+      },
+      "requires_retained_raw_receipt": true
+    }
+  ],
+  "cases": [
+    {
+      "name": "official_verified_pass",
+      "binding": "synthetic",
+      "evaluation": {
+        "type": "evaluation_evidence",
+        "fixture_origin": "synthetic_contract_example",
+        "selection_id": "fixture-selection-001",
+        "correlation_id": "fixture-correlation-001",
+        "evaluated_at": "2026-07-11T00:00:00Z",
+        "verdict": "GO",
+        "prerequisites_met": true,
+        "hold_reasons": [],
+        "fcanyon": {
+          "value": 0.74,
+          "unit": "ratio"
+        },
+        "building_selection": {
+          "type": "building_selection_evidence",
+          "fixture_origin": "synthetic_contract_example",
+          "selection_id": "fixture-selection-001",
+          "correlation_id": "fixture-correlation-001",
+          "status": "official_verified",
+          "coordinates": {
+            "lat": 37.5,
+            "lon": 127.0
+          },
+          "display_name": "Fixture Building Alpha",
+          "building_name": "Fixture Building Alpha",
+          "official_footprint_available": true,
+          "geometry": [
+            [
+              126.9999,
+              37.5001
+            ],
+            [
+              127.0001,
+              37.5001
+            ],
+            [
+              127.0001,
+              37.4999
+            ],
+            [
+              126.9999,
+              37.4999
+            ]
+          ],
+          "provenance": {
+            "source": "vworld_wfs",
+            "source_origin": "backend_contract_fixture",
+            "source_chain": [
+              "vworld_wfs",
+              "fixture_snapshot"
+            ],
+            "observed_at": "2026-07-11T00:00:00Z",
+            "upstream_receipt": {
+              "provider": "vworld",
+              "dataset": "LT_C_SPBD",
+              "request_reference": "fixture-request-building-001",
+              "retained_at": "2026-07-11T00:00:00Z",
+              "validated_at": "2026-07-11T00:00:00Z"
+            },
+            "cache_reference": null,
+            "unavailability_reason": null,
+            "notes": [
+              "Synthetic contract fixture only."
+            ]
+          }
+        },
+        "road_width": {
+          "type": "road_width_evidence",
+          "fixture_origin": "synthetic_contract_example",
+          "selection_id": "fixture-selection-001",
+          "correlation_id": "fixture-correlation-001",
+          "status": "official_verified",
+          "road_name": "Fixture Avenue",
+          "width_m": 18.5,
+          "lane_count": 4,
+          "official_available": true,
+          "provenance": {
+            "source": "vworld_wfs",
+            "source_origin": "backend_contract_fixture",
+            "source_chain": [
+              "vworld_wfs",
+              "fixture_snapshot"
+            ],
+            "observed_at": "2026-07-11T00:00:00Z",
+            "upstream_receipt": {
+              "provider": "vworld",
+              "dataset": "lt_l_n3a0020000",
+              "request_reference": "fixture-request-road-001",
+              "retained_at": "2026-07-11T00:00:00Z",
+              "validated_at": "2026-07-11T00:00:00Z"
+            },
+            "cache_reference": null,
+            "unavailability_reason": null,
+            "notes": [
+              "Synthetic contract fixture only."
+            ]
+          }
+        },
+        "weather": {
+          "type": "weather_evidence",
+          "fixture_origin": "synthetic_contract_example",
+          "selection_id": "fixture-selection-001",
+          "correlation_id": "fixture-correlation-001",
+          "status": "official_verified",
+          "provider": "kma_observed",
+          "authoritative": true,
+          "wind_speed_mps": 5.8,
+          "wind_direction_deg": 220,
+          "temperature_c": 29.4,
+          "provenance": {
+            "source": "kma_observed",
+            "source_origin": "backend_contract_fixture",
+            "source_chain": [
+              "kma_observed",
+              "fixture_snapshot"
+            ],
+            "observed_at": "2026-07-11T00:00:00Z",
+            "upstream_receipt": {
+              "provider": "kma",
+              "dataset": "observed_surface_weather",
+              "request_reference": "fixture-request-weather-001",
+              "retained_at": "2026-07-11T00:00:00Z",
+              "validated_at": "2026-07-11T00:00:00Z"
+            },
+            "cache_reference": null,
+            "unavailability_reason": null,
+            "notes": [
+              "Synthetic contract fixture only."
+            ]
+          }
+        },
+        "input_quality": {
+          "type": "urban_input_quality",
+          "selection_id": "fixture-selection-001",
+          "correlation_id": "fixture-correlation-001",
+          "status": "pass",
+          "evaluated_at": "2026-07-11T00:00:00Z",
+          "prerequisite_statuses": {
+            "building_selection": "official_verified",
+            "road_width": "official_verified",
+            "weather": "official_verified"
+          },
+          "hold_reasons": []
+        }
+      }
+    },
+    {
+      "name": "estimated_hold",
+      "binding": "synthetic",
+      "evaluation": {
+        "type": "evaluation_evidence",
+        "fixture_origin": "synthetic_contract_example",
+        "selection_id": "fixture-selection-002",
+        "correlation_id": "fixture-correlation-002",
+        "evaluated_at": "2026-07-11T00:00:00Z",
+        "verdict": "HOLD",
+        "prerequisites_met": false,
+        "hold_reasons": [
+          "building_selection_status_estimated",
+          "road_width_status_estimated",
+          "weather_status_estimated"
+        ],
+        "fcanyon": {
+          "value": null,
+          "unit": "ratio"
+        },
+        "building_selection": {
+          "type": "building_selection_evidence",
+          "fixture_origin": "synthetic_contract_example",
+          "selection_id": "fixture-selection-002",
+          "correlation_id": "fixture-correlation-002",
+          "status": "estimated",
+          "coordinates": {
+            "lat": 37.501,
+            "lon": 127.001
+          },
+          "display_name": "Estimated Building Beta",
+          "building_name": "Estimated Building Beta",
+          "official_footprint_available": false,
+          "geometry": [
+            [
+              127.0009,
+              37.5011
+            ],
+            [
+              127.0011,
+              37.5011
+            ],
+            [
+              127.0011,
+              37.5009
+            ],
+            [
+              127.0009,
+              37.5009
+            ]
+          ],
+          "provenance": {
+            "source": "coordinate_based",
+            "source_origin": "frontend_contract_fixture",
+            "source_chain": [
+              "coordinate_based",
+              "estimated_polygon"
+            ],
+            "observed_at": "2026-07-11T00:00:00Z",
+            "upstream_receipt": null,
+            "cache_reference": null,
+            "unavailability_reason": null,
+            "notes": [
+              "Synthetic contract fixture only."
+            ]
+          }
+        },
+        "road_width": {
+          "type": "road_width_evidence",
+          "fixture_origin": "synthetic_contract_example",
+          "selection_id": "fixture-selection-002",
+          "correlation_id": "fixture-correlation-002",
+          "status": "estimated",
+          "road_name": "Estimated Road Beta",
+          "width_m": 9.2,
+          "lane_count": 2,
+          "official_available": false,
+          "provenance": {
+            "source": "spot_metrics",
+            "source_origin": "frontend_contract_fixture",
+            "source_chain": [
+              "spot_metrics",
+              "lane_based_estimate"
+            ],
+            "observed_at": "2026-07-11T00:00:00Z",
+            "upstream_receipt": null,
+            "cache_reference": null,
+            "unavailability_reason": null,
+            "notes": [
+              "Synthetic contract fixture only."
+            ]
+          }
+        },
+        "weather": {
+          "type": "weather_evidence",
+          "fixture_origin": "synthetic_contract_example",
+          "selection_id": "fixture-selection-002",
+          "correlation_id": "fixture-correlation-002",
+          "status": "estimated",
+          "provider": "open_meteo",
+          "authoritative": false,
+          "wind_speed_mps": 4.1,
+          "wind_direction_deg": 180,
+          "temperature_c": 28.1,
+          "provenance": {
+            "source": "open_meteo",
+            "source_origin": "frontend_contract_fixture",
+            "source_chain": [
+              "open_meteo",
+              "display_enrichment"
+            ],
+            "observed_at": "2026-07-11T00:00:00Z",
+            "upstream_receipt": null,
+            "cache_reference": null,
+            "unavailability_reason": null,
+            "notes": [
+              "Synthetic contract fixture only."
+            ]
+          }
+        },
+        "input_quality": {
+          "type": "urban_input_quality",
+          "selection_id": "fixture-selection-002",
+          "correlation_id": "fixture-correlation-002",
+          "status": "hold",
+          "evaluated_at": "2026-07-11T00:00:00Z",
+          "prerequisite_statuses": {
+            "building_selection": "estimated",
+            "road_width": "estimated",
+            "weather": "estimated"
+          },
+          "hold_reasons": [
+            "estimated_inputs_block_exact_verdict"
+          ]
+        }
+      }
+    },
+    {
+      "name": "unverified_cache_hold",
+      "binding": "synthetic",
+      "evaluation": {
+        "type": "evaluation_evidence",
+        "fixture_origin": "synthetic_contract_example",
+        "selection_id": "fixture-selection-003",
+        "correlation_id": "fixture-correlation-003",
+        "evaluated_at": "2026-07-11T00:00:00Z",
+        "verdict": "HOLD",
+        "prerequisites_met": false,
+        "hold_reasons": [
+          "building_selection_status_unverified_cache",
+          "road_width_status_unverified_cache",
+          "weather_status_unverified_cache"
+        ],
+        "fcanyon": {
+          "value": null,
+          "unit": "ratio"
+        },
+        "building_selection": {
+          "type": "building_selection_evidence",
+          "fixture_origin": "synthetic_contract_example",
+          "selection_id": "fixture-selection-003",
+          "correlation_id": "fixture-correlation-003",
+          "status": "unverified_cache",
+          "coordinates": {
+            "lat": 37.502,
+            "lon": 127.002
+          },
+          "display_name": "Cached Building Gamma",
+          "building_name": "Cached Building Gamma",
+          "official_footprint_available": false,
+          "geometry": [
+            [
+              127.0019,
+              37.5021
+            ],
+            [
+              127.0021,
+              37.5021
+            ],
+            [
+              127.0021,
+              37.5019
+            ],
+            [
+              127.0019,
+              37.5019
+            ]
+          ],
+          "provenance": {
+            "source": "footprint_cache",
+            "source_origin": "backend_contract_fixture",
+            "source_chain": [
+              "footprint_cache",
+              "stale_context_cache"
+            ],
+            "observed_at": "2026-07-11T00:00:00Z",
+            "upstream_receipt": null,
+            "cache_reference": {
+              "cache_key": "fixture-cache-building-003",
+              "captured_at": "2026-07-10T00:00:00Z"
+            },
+            "unavailability_reason": null,
+            "notes": [
+              "Synthetic contract fixture only."
+            ]
+          }
+        },
+        "road_width": {
+          "type": "road_width_evidence",
+          "fixture_origin": "synthetic_contract_example",
+          "selection_id": "fixture-selection-003",
+          "correlation_id": "fixture-correlation-003",
+          "status": "unverified_cache",
+          "road_name": "Cached Road Gamma",
+          "width_m": 11.4,
+          "lane_count": 2,
+          "official_available": false,
+          "provenance": {
+            "source": "road_width_cache",
+            "source_origin": "backend_contract_fixture",
+            "source_chain": [
+              "road_width_cache",
+              "stale_context_cache"
+            ],
+            "observed_at": "2026-07-11T00:00:00Z",
+            "upstream_receipt": null,
+            "cache_reference": {
+              "cache_key": "fixture-cache-road-003",
+              "captured_at": "2026-07-10T00:00:00Z"
+            },
+            "unavailability_reason": null,
+            "notes": [
+              "Synthetic contract fixture only."
+            ]
+          }
+        },
+        "weather": {
+          "type": "weather_evidence",
+          "fixture_origin": "synthetic_contract_example",
+          "selection_id": "fixture-selection-003",
+          "correlation_id": "fixture-correlation-003",
+          "status": "unverified_cache",
+          "provider": "kma_recent_cache",
+          "authoritative": false,
+          "wind_speed_mps": 6.9,
+          "wind_direction_deg": 250,
+          "temperature_c": 31.0,
+          "provenance": {
+            "source": "kma_recent_cache",
+            "source_origin": "backend_contract_fixture",
+            "source_chain": [
+              "kma_recent_cache",
+              "stale_cache"
+            ],
+            "observed_at": "2026-07-11T00:00:00Z",
+            "upstream_receipt": null,
+            "cache_reference": {
+              "cache_key": "fixture-cache-weather-003",
+              "captured_at": "2026-07-10T00:00:00Z"
+            },
+            "unavailability_reason": null,
+            "notes": [
+              "Synthetic contract fixture only."
+            ]
+          }
+        },
+        "input_quality": {
+          "type": "urban_input_quality",
+          "selection_id": "fixture-selection-003",
+          "correlation_id": "fixture-correlation-003",
+          "status": "hold",
+          "evaluated_at": "2026-07-11T00:00:00Z",
+          "prerequisite_statuses": {
+            "building_selection": "unverified_cache",
+            "road_width": "unverified_cache",
+            "weather": "unverified_cache"
+          },
+          "hold_reasons": [
+            "unverified_cache_inputs_block_exact_verdict"
+          ]
+        }
+      }
+    },
+    {
+      "name": "unavailable_hold",
+      "binding": "synthetic",
+      "evaluation": {
+        "type": "evaluation_evidence",
+        "fixture_origin": "synthetic_contract_example",
+        "selection_id": "fixture-selection-004",
+        "correlation_id": "fixture-correlation-004",
+        "evaluated_at": "2026-07-11T00:00:00Z",
+        "verdict": "HOLD",
+        "prerequisites_met": false,
+        "hold_reasons": [
+          "building_selection_status_unavailable",
+          "road_width_status_unavailable",
+          "weather_status_unavailable"
+        ],
+        "fcanyon": {
+          "value": null,
+          "unit": "ratio"
+        },
+        "building_selection": {
+          "type": "building_selection_evidence",
+          "fixture_origin": "synthetic_contract_example",
+          "selection_id": "fixture-selection-004",
+          "correlation_id": "fixture-correlation-004",
+          "status": "unavailable",
+          "coordinates": {
+            "lat": 37.503,
+            "lon": 127.003
+          },
+          "display_name": null,
+          "building_name": null,
+          "official_footprint_available": false,
+          "geometry": null,
+          "provenance": {
+            "source": "vworld_wfs",
+            "source_origin": "backend_contract_fixture",
+            "source_chain": [
+              "vworld_wfs",
+              "no_match"
+            ],
+            "observed_at": "2026-07-11T00:00:00Z",
+            "upstream_receipt": null,
+            "cache_reference": null,
+            "unavailability_reason": "no_matching_building",
+            "notes": [
+              "Synthetic contract fixture only."
+            ]
+          }
+        },
+        "road_width": {
+          "type": "road_width_evidence",
+          "fixture_origin": "synthetic_contract_example",
+          "selection_id": "fixture-selection-004",
+          "correlation_id": "fixture-correlation-004",
+          "status": "unavailable",
+          "road_name": null,
+          "width_m": null,
+          "lane_count": null,
+          "official_available": false,
+          "provenance": {
+            "source": "vworld_wfs",
+            "source_origin": "backend_contract_fixture",
+            "source_chain": [
+              "vworld_wfs",
+              "official_road_width_unavailable"
+            ],
+            "observed_at": "2026-07-11T00:00:00Z",
+            "upstream_receipt": null,
+            "cache_reference": null,
+            "unavailability_reason": "upstream_status_502",
+            "notes": [
+              "Synthetic contract fixture only."
+            ]
+          }
+        },
+        "weather": {
+          "type": "weather_evidence",
+          "fixture_origin": "synthetic_contract_example",
+          "selection_id": "fixture-selection-004",
+          "correlation_id": "fixture-correlation-004",
+          "status": "unavailable",
+          "provider": "kma_observed",
+          "authoritative": false,
+          "wind_speed_mps": null,
+          "wind_direction_deg": null,
+          "temperature_c": null,
+          "provenance": {
+            "source": "kma_observed",
+            "source_origin": "backend_contract_fixture",
+            "source_chain": [
+              "kma_observed",
+              "timeout"
+            ],
+            "observed_at": "2026-07-11T00:00:00Z",
+            "upstream_receipt": null,
+            "cache_reference": null,
+            "unavailability_reason": "upstream_timeout",
+            "notes": [
+              "Synthetic contract fixture only."
+            ]
+          }
+        },
+        "input_quality": {
+          "type": "urban_input_quality",
+          "selection_id": "fixture-selection-004",
+          "correlation_id": "fixture-correlation-004",
+          "status": "hold",
+          "evaluated_at": "2026-07-11T00:00:00Z",
+          "prerequisite_statuses": {
+            "building_selection": "unavailable",
+            "road_width": "unavailable",
+            "weather": "unavailable"
+          },
+          "hold_reasons": [
+            "unavailable_inputs_block_exact_verdict"
+          ]
+        }
+      }
+    }
+  ]
+}

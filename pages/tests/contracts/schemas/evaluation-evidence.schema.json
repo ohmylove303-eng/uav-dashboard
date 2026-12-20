@@ -1,0 +1,91 @@
+{
+  "$id": "https://uav-vercel.test/schemas/evaluation-evidence.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "type": {
+      "const": "evaluation_evidence"
+    },
+    "fixture_origin": {
+      "type": "string",
+      "minLength": 1
+    },
+    "selection_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "correlation_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "evaluated_at": {
+      "$ref": "https://uav-vercel.test/schemas/common-evidence.schema.json#/$defs/timestamp"
+    },
+    "verdict": {
+      "type": "string",
+      "enum": [
+        "GO",
+        "RESTRICT",
+        "NO_GO",
+        "HOLD"
+      ]
+    },
+    "prerequisites_met": {
+      "type": "boolean"
+    },
+    "hold_reasons": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "fcanyon": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "value": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "unit": {
+          "const": "ratio"
+        }
+      },
+      "required": [
+        "value",
+        "unit"
+      ]
+    },
+    "building_selection": {
+      "$ref": "https://uav-vercel.test/schemas/building-selection-evidence.schema.json"
+    },
+    "road_width": {
+      "$ref": "https://uav-vercel.test/schemas/road-width-evidence.schema.json"
+    },
+    "weather": {
+      "$ref": "https://uav-vercel.test/schemas/weather-evidence.schema.json"
+    },
+    "input_quality": {
+      "$ref": "https://uav-vercel.test/schemas/urban-input-quality.schema.json"
+    }
+  },
+  "required": [
+    "type",
+    "fixture_origin",
+    "selection_id",
+    "correlation_id",
+    "evaluated_at",
+    "verdict",
+    "prerequisites_met",
+    "hold_reasons",
+    "fcanyon",
+    "building_selection",
+    "road_width",
+    "weather",
+    "input_quality"
+  ]
+}

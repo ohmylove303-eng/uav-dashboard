@@ -1,0 +1,175 @@
+{
+  "$id": "https://uav-vercel.test/schemas/common-evidence.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$defs": {
+    "evidenceStatus": {
+      "type": "string",
+      "enum": [
+        "official_verified",
+        "estimated",
+        "unverified_cache",
+        "unavailable"
+      ]
+    },
+    "timestamp": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "coordinates": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "lat": {
+          "type": "number"
+        },
+        "lon": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "lat",
+        "lon"
+      ]
+    },
+    "point": {
+      "type": "array",
+      "items": {
+        "type": "number"
+      },
+      "minItems": 2,
+      "maxItems": 2
+    },
+    "geometry": {
+      "anyOf": [
+        {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/point"
+          },
+          "minItems": 4
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "sourceChain": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      },
+      "minItems": 1
+    },
+    "upstreamReceipt": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "provider": {
+          "type": "string",
+          "minLength": 1
+        },
+        "dataset": {
+          "type": "string",
+          "minLength": 1
+        },
+        "request_reference": {
+          "type": "string",
+          "minLength": 1
+        },
+        "retained_at": {
+          "$ref": "#/$defs/timestamp"
+        },
+        "validated_at": {
+          "$ref": "#/$defs/timestamp"
+        }
+      },
+      "required": [
+        "provider",
+        "dataset",
+        "request_reference",
+        "retained_at",
+        "validated_at"
+      ]
+    },
+    "cacheReference": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "cache_key": {
+          "type": "string",
+          "minLength": 1
+        },
+        "captured_at": {
+          "$ref": "#/$defs/timestamp"
+        }
+      },
+      "required": [
+        "cache_key",
+        "captured_at"
+      ]
+    },
+    "provenance": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "source": {
+          "type": "string",
+          "minLength": 1
+        },
+        "source_origin": {
+          "type": "string",
+          "minLength": 1
+        },
+        "source_chain": {
+          "$ref": "#/$defs/sourceChain"
+        },
+        "observed_at": {
+          "$ref": "#/$defs/timestamp"
+        },
+        "upstream_receipt": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/upstreamReceipt"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "cache_reference": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/cacheReference"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "unavailability_reason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "notes": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "source",
+        "source_origin",
+        "source_chain",
+        "observed_at",
+        "upstream_receipt",
+        "cache_reference",
+        "unavailability_reason",
+        "notes"
+      ]
+    }
+  }
+}
