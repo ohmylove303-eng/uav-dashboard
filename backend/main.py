@@ -279,6 +279,7 @@ VWORLD_WFS_API_ENDPOINTS = (
     {"url": "https://api.vworld.kr/req/wfs", "mode": "api"},
     {"url": "https://map.vworld.kr/js/wfs.do", "mode": "map"},
 )
+VWORLD_ROAD_ENDPOINTS = (*VWORLD_WFS_API_ENDPOINTS, {"url": "https://api.vworld.kr/req/data", "mode": "data"})
 VWORLD_ROAD_LAYER = "lt_l_n3a0020000"
 VWORLD_ROAD_PROPERTY_KEYS = ("rvwd", "rdln", "rdnm", "ag_geom")
 VWORLD_ROAD_QUERY_RADII_M = (180, 500, 1500)
@@ -1320,6 +1321,13 @@ def _normalize_road_candidate(feature: Dict[str, Any], lat: float, lon: float) -
 def _build_vworld_wfs_request_url(endpoint: Dict[str, str], bbox: str, key: str, referer: str) -> str:
     url = httpx.URL(endpoint["url"])
     domain = registered_domain(referer)
+    if endpoint["mode"] == "data":
+        return str(url.copy_merge_params({
+            "service": "data", "request": "GetFeature", "version": "2.0", "format": "json",
+            "data": VWORLD_ROAD_LAYER.upper(), "crs": "EPSG:3857", "size": "40",
+            "geomFilter": f"BOX({bbox})", "geometry": "true", "attribute": "true",
+            "key": key, "domain": domain,
+        }))
     params = {
         "service" if endpoint["mode"] == "api" else "SERVICE": "WFS",
         "request" if endpoint["mode"] == "api" else "REQUEST": "GetFeature",
@@ -1358,10 +1366,13 @@ async def fetch_road_width_evidence(lat: float, lon: float, road_name: Optional[
         }
 
     last_reason = "road_feature_not_matched"
+    attempts = []
     async with httpx.AsyncClient(timeout=VWORLD_REQUEST_TIMEOUT_S) as client:
         for radius_m in VWORLD_ROAD_QUERY_RADII_M:
             bbox = _build_mercator_bbox(lon, lat, radius_m)
-            for endpoint in VWORLD_WFS_API_ENDPOINTS:
+            for endpoint in VWORLD_ROAD_ENDPOINTS:
+                attempt = {"mode": endpoint["mode"], "radius_m": radius_m}
+                attempts.append(attempt)
                 request_url = _build_vworld_wfs_request_url(endpoint, bbox, key, referer)
                 query_meta = {
                     "layer": VWORLD_ROAD_LAYER,
@@ -1379,9 +1390,14 @@ async def fetch_road_width_evidence(lat: float, lon: float, road_name: Optional[
                             "User-Agent": "uav-dashboard/road-width-authority",
                         },
                     )
-                except Exception:
+                except httpx.HTTPError as error:
                     last_reason = "network_error"
+                    attempt["outcome"] = "timeout" if isinstance(error, httpx.TimeoutException) else "network_error"
                     continue
+                attempt["outcome"] = f"http_{response.status_code}"
+                if response.status_code in (401, 403, 429):
+                    last_reason = f"upstream_status_{response.status_code}"
+                    break
                 location = getattr(response, "headers", {}).get("location", "") if 300 <= response.status_code < 400 else ""
                 if is_vworld_maintenance(response.text, location):
                     last_reason = "vworld_maintenance"
@@ -1400,14 +1416,26 @@ async def fetch_road_width_evidence(lat: float, lon: float, road_name: Optional[
                 except json.JSONDecodeError:
                     last_reason = "malformed_upstream_payload"
                     continue
-                candidates = [
-                    candidate
-                    for candidate in (
-                        _normalize_road_candidate(feature, lat, lon)
-                        for feature in _extract_vworld_features(payload)
-                    )
-                    if candidate and candidate.get("available")
-                ]
+                is_data = endpoint["mode"] == "data"
+                if not isinstance(payload, dict) or not isinstance(payload.get("response", {}), dict):
+                    last_reason = "malformed_upstream_payload"
+                    continue
+                if is_data and payload.get("response", {}).get("status") != "OK":
+                    last_reason = "vworld_data_unavailable"
+                    continue
+                candidates = []
+                for feature in _extract_vworld_features(payload):
+                    try:
+                        candidate = _normalize_road_candidate(feature, lat, lon)
+                    except (TypeError, ValueError, IndexError, AttributeError):
+                        continue
+                    if not candidate or not candidate.get("available"):
+                        continue
+                    if is_data:
+                        distance = candidate.get("edge_distance_m")
+                        if distance is None or not 0 <= distance <= radius_m:
+                            continue
+                    candidates.append(candidate)
                 if not candidates:
                     last_reason = "road_feature_not_matched"
                     continue
@@ -1420,7 +1448,8 @@ async def fetch_road_width_evidence(lat: float, lon: float, road_name: Optional[
                 )
                 selected = dict(candidates[0])
                 selected["query_meta"] = query_meta
-                selected["source_chain"] = ["vworld_wfs", selected.get("source", "official_road_right_of_way"), VWORLD_ROAD_LAYER]
+                selected["source_chain"] = ["vworld_data" if is_data else "vworld_wfs", selected["source"], VWORLD_ROAD_LAYER]
+                selected["upstream_attempts"] = attempts
                 selected["reason"] = "official_road_right_of_way" if selected.get("official_available") else "official_road_lanes_estimate"
                 return selected
             # Widening the bounding box cannot fix an outage or authorization error.
@@ -1436,6 +1465,7 @@ async def fetch_road_width_evidence(lat: float, lon: float, road_name: Optional[
         "source": "official_road_right_of_way_unavailable",
         "source_chain": ["vworld_wfs", "official_road_right_of_way_unavailable"],
         "reason": last_reason,
+        "upstream_attempts": attempts,
         "query_meta": {"layer": VWORLD_ROAD_LAYER},
     }
 
@@ -2313,6 +2343,8 @@ async def fetch_weather_safe(lat: float, lon: float, selection_id: Optional[str]
     except Exception:
         reason = SURFACE_WEATHER_REASON_TIMEOUT
     else:
+        if weather.get("missing_fields") and weather.get("available") is False:
+            return weather
         weather["available"] = bool(weather.get("available", True))
         weather["authoritative"] = _weather_is_authoritative(weather.get("source_chain", []), bool(weather.get("stale_cache")))
         if weather.get("authoritative"):
@@ -2646,22 +2678,30 @@ async def fetch_kma_surface_observation(lat: float, lon: float) -> Dict[str, Any
         visibility = _surface_visibility_km(row)
         temperature = _surface_float(row.get("TA"))
         humidity = _surface_float(row.get("HM"))
-        if (wind_speed is None or wind_speed < 0 or direction is None or not 0 <= direction <= 36
-                or temperature is None or temperature < -90 or visibility is None
-                or humidity is None or not 0 <= humidity <= 100):
-            raise SurfaceWeatherFetchError("surface_weather_missing_fields")
         gust_speed = _surface_float(row.get("GST_WS"))
-        if gust_speed is None or gust_speed < 0:
-            # No recorded gust is different from a measured gust of zero.
-            result = _make_weather_unavailable("surface_gust_unobserved")
-            distance = haversine_distance_m(RoutePoint(lat=lat, lon=lon),
-                                             RoutePoint(lat=station["lat"], lon=station["lon"]))
-            result["reference_observation"] = {
-                "source": "kma_asos_hourly", "station_id": station["id"], "station_name": station["name"],
-                "observed_at_utc": observed_at_utc.isoformat(), "distance_km": round(distance / 1000, 2),
-                "wind_speed_mps": wind_speed, "wind_direction_deg": _surface_wind_direction_deg(row),
-                "visibility_km": visibility, "temperature_c": temperature,
-            }
+        valid = {
+            "WS": wind_speed is not None and 0 <= wind_speed < 150,
+            "WD": direction is not None and 0 <= direction <= 36,
+            "VS": visibility is not None,
+            "TA": temperature is not None and -90 <= temperature <= 65,
+            "HM": humidity is not None and 0 <= humidity <= 100,
+            "GST_WS": gust_speed is not None and 0 <= gust_speed < 150,
+        }
+        missing = [name for name, ok in valid.items() if not ok]
+        if missing:
+            reason = "surface_gust_unobserved" if missing == ["GST_WS"] else "surface_weather_missing_fields"
+            result = _make_weather_unavailable(reason)
+            result["missing_fields"] = missing
+            result["observed_at_kst"] = observed_at_utc.astimezone(KST).isoformat()
+            if valid["WS"] and valid["WD"]:
+                distance = haversine_distance_m(RoutePoint(lat=lat, lon=lon),
+                                                 RoutePoint(lat=station["lat"], lon=station["lon"]))
+                result["reference_observation"] = {
+                    "source": "kma_asos_hourly", "station_id": station["id"], "station_name": station["name"],
+                    "observed_at_utc": observed_at_utc.isoformat(), "distance_km": round(distance / 1000, 2),
+                    "wind_speed_mps": wind_speed, "wind_direction_deg": _surface_wind_direction_deg(row),
+                    "visibility_km": visibility, "temperature_c": temperature if valid["TA"] else None,
+                }
             return result
         sea_level_pressure = _surface_float(row.get("PS"))
         local_pressure = _surface_float(row.get("PA"))
@@ -3239,6 +3279,7 @@ async def get_kma_status(lat: float = 37.558056, lon: float = 126.708333):
             "available": surface_available,
             "reason": surface.get("reason") if not surface_available else None,
             "observed_at_kst": surface.get("observed_at_kst"),
+            "missing_fields": surface.get("missing_fields", []),
         },
         "upper_air": {
             "configured": bool(_kma_api_key_for("upper_air")),

@@ -159,6 +159,28 @@ class RoadWidthRouteTests(unittest.TestCase):
         self.assertIn("BBOX=", _FakeAsyncClient.calls[0]["url"].upper())
         self.assertEqual(_FakeAsyncClient.calls[0]["headers"]["Referer"], "https://uav-vercel.pages.dev/")
 
+    def test_data_api_fallback_binds_actual_road_geometry_and_does_not_leak_key(self):
+        _FakeAsyncClient.calls = []
+        x, y = main._lonlat_to_mercator(126.978, 37.5665)
+        feature = {"geometry": {"type": "LineString", "coordinates": [[x-5, y], [x+5, y]]},
+                   "properties": {"rvwd": "24.5", "rdnm": "test"}}
+        data = {"response": {"status": "OK", "result": {"featureCollection": {"features": [feature]}}}}
+        _FakeAsyncClient.responses = [_FakeResponse(502, ""), main.httpx.ConnectTimeout("secret"),
+                                      _FakeResponse(200, json.dumps(data))]
+        with patch.object(main, "_vworld_api_key", return_value="server-only-key"), patch.object(
+            main.httpx, "AsyncClient", _FakeAsyncClient
+        ):
+            result = self.client.get("/api/road-width", params={"lat": 37.5665, "lon": 126.978}).json()
+        self.assertTrue(result["official_available"])
+        self.assertEqual(result["width_m"], 24.5)
+        self.assertIn("vworld_data", result["source_chain"])
+        self.assertNotIn("server-only-key", str(result))
+        self.assertNotIn("secret", str(result))
+        url = urlparse(_FakeAsyncClient.calls[-1]["url"])
+        self.assertEqual(url.path, "/req/data")
+        self.assertEqual(parse_qs(url.query)["data"], [main.VWORLD_ROAD_LAYER.upper()])
+        self.assertEqual(parse_qs(url.query)["crs"], ["EPSG:3857"])
+
     def test_route_returns_typed_unavailable_payload_for_upstream_failure(self):
         _FakeAsyncClient.calls = []
         _FakeAsyncClient.responses = [_FakeResponse(502, "bad gateway")] * 6
@@ -176,7 +198,8 @@ class RoadWidthRouteTests(unittest.TestCase):
         self.assertFalse(payload["official_available"])
         self.assertEqual(payload["source"], "official_road_right_of_way_unavailable")
         self.assertEqual(payload["reason"], "upstream_status_502")
-        self.assertEqual(len(_FakeAsyncClient.calls), 2)
+        self.assertEqual(len(_FakeAsyncClient.calls), 3)
+        self.assertEqual([a["mode"] for a in payload["upstream_attempts"]], ["api", "map", "data"])
         self.assertIsNone(payload["width_m"])
         self.assertIsNone(payload["lane_count"])
 

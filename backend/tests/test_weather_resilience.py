@@ -117,6 +117,21 @@ class WeatherResilienceTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(result["authoritative"])
         self.assertEqual(result["reason"], "surface_weather_no_observation")
 
+    async def test_missing_visibility_keeps_only_real_reference_wind(self):
+        text = kma_surface_text(datetime.now(main.KST) - timedelta(minutes=5)).replace("1500", "-9")
+        def handler(url, params):
+            return FakeResponse(text=text) if "sfctm2" in url else FakeResponse(status_code=503)
+        with (
+            patch.object(main, "KMA_API_KEY", "test-kma-key"),
+            patch.object(main.httpx, "AsyncClient", side_effect=lambda **kwargs: FakeAsyncClient(handler)),
+        ):
+            weather = await main.fetch_weather_safe(37.5665, 126.978)
+        self.assertFalse(weather["authoritative"])
+        self.assertEqual(weather["missing_fields"], ["VS"])
+        self.assertIsNone(weather["reference_observation"]["visibility_km"])
+        self.assertEqual(weather["reference_observation"]["wind_speed_mps"], 5.0)
+        self.assertIsNone(main._public_weather(weather)["visibility"])
+
     async def test_asos_missing_gust_does_not_become_a_flight_observation(self):
         text = kma_surface_text(datetime.now(main.KST) - timedelta(minutes=5)).replace("7.8", "-9.0")
         def handler(url, params):
