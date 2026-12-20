@@ -195,6 +195,19 @@ class RenderRegistryTests(unittest.IsolatedAsyncioTestCase):
                     self.assertNotIn("secret", str(result))
                     self.assertNotIn("buld_hg", result["properties"])
 
+    async def test_staging_fallback_after_timeout_requires_matching_receipt(self):
+        local, remote = fixture()
+        local["registry_reason"] = "molit_building_hub_timeout"
+        with (
+            patch.dict(os.environ, {"RENDER_EXTERNAL_HOSTNAME": registry.STAGING_HOST}),
+            patch.object(registry, "_read_registry", AsyncMock(side_effect=[remote, {**remote, "selection_id": "foreign"}])),
+        ):
+            verified = await registry.enrich_staging_registry(local, *POINT, SID)
+            rejected = await registry.enrich_staging_registry(local, *POINT, SID)
+        self.assertEqual(verified["registry_status"], "official_verified")
+        self.assertEqual(rejected["registry_status"], "unavailable")
+        self.assertNotIn("buld_hg", rejected["properties"])
+
     async def test_only_explicit_transient_registry_failure_can_retry(self):
         local, remote = fixture()
         with patch.dict(os.environ, {"RENDER_EXTERNAL_HOSTNAME": registry.STAGING_HOST}):

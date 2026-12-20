@@ -2296,6 +2296,8 @@ async def fetch_weather_safe(lat: float, lon: float, selection_id: Optional[str]
         SURFACE_WEATHER_REASON_QUOTA,
         SURFACE_WEATHER_REASON_UPSTREAM,
         SURFACE_WEATHER_REASON_PARSE,
+        "surface_weather_no_observation", "surface_weather_column_mismatch",
+        "surface_weather_service_notice", "surface_weather_missing_fields", "surface_weather_station_mismatch",
         SURFACE_WEATHER_REASON_UNCONFIGURED,
         SURFACE_WEATHER_REASON_STALE,
         SURFACE_WEATHER_REASON_FRESHNESS_INVALID,
@@ -2478,6 +2480,22 @@ _ASOS_COLUMNS = (
 
 
 def _parse_kma_surface_row(text: str) -> Optional[Dict[str, str]]:
+    text = text.lstrip("\ufeff \t\r\n")
+    if text.startswith(("{", "[")):
+        try:
+            value = json.loads(text)
+        except ValueError:
+            return None
+        for wrapper in ("response", "body", "items", "item", "data"):
+            if isinstance(value, dict) and wrapper in value:
+                value = value[wrapper]
+        if isinstance(value, list) and len(value) == 1:
+            value = value[0]
+        if not isinstance(value, dict):
+            return None
+        fields = {key.upper(): str(v).strip() for key, v in value.items()
+                  if type(v) in (int, float, str) and key.upper() in _ASOS_COLUMNS}
+        return fields if {"TM", "STN", "WD", "WS", "VS"} <= fields.keys() else None
     header = None
     for raw in text.splitlines():
         tokens = raw.lstrip().lstrip("#").split()
@@ -2577,7 +2595,8 @@ async def fetch_kma_surface_observation(lat: float, lon: float) -> Dict[str, Any
     last_http_status: Optional[int] = None
     last_http_reason: Optional[str] = None
     # Older whole-hour observations are already outside the 60-minute receipt lifetime.
-    for cycle in latest_kma_surface_cycles(limit=1):
+    cycle = latest_kma_surface_cycles(limit=1)[0]
+    for display in (1, 0):
         try:
             async with httpx.AsyncClient(timeout=KMA_SURFACE_REQUEST_TIMEOUT_S) as client:
                 response = await client.get(
@@ -2585,7 +2604,8 @@ async def fetch_kma_surface_observation(lat: float, lon: float) -> Dict[str, Any
                     params={
                         "tm": cycle,
                         "stn": station["id"],
-                        "help": 1,
+                        "disp": display,
+                        "help": 0,
                         "authKey": api_key,
                     },
                 )
@@ -2596,9 +2616,7 @@ async def fetch_kma_surface_observation(lat: float, lon: float) -> Dict[str, Any
         if response.status_code != 200:
             last_http_status = response.status_code
             last_http_reason = _surface_weather_http_reason(response.status_code, response.text)
-            if last_http_reason in {SURFACE_WEATHER_REASON_AUTH, SURFACE_WEATHER_REASON_QUOTA}:
-                break
-            continue
+            break
         row = _parse_kma_surface_row(response.text)
         if row is None:
             body_reason = _surface_weather_http_reason(response.status_code, response.text)
@@ -2606,6 +2624,13 @@ async def fetch_kma_surface_observation(lat: float, lon: float) -> Dict[str, Any
                 last_http_status = response.status_code
                 last_http_reason = body_reason
                 break
+            body = response.text.strip()
+            if body.lower().startswith(("<!doctype", "<html")):
+                raise SurfaceWeatherFetchError("surface_weather_service_notice")
+            if "#START" in body and not re.search(r"(?m)^\s*\d{12}\s", body):
+                raise SurfaceWeatherFetchError("surface_weather_no_observation")
+            if not display and re.search(r"(?m)^\s*\d{12}\s", body):
+                raise SurfaceWeatherFetchError("surface_weather_column_mismatch")
             continue
         observed_at_utc = _parse_surface_weather_datetime(row.get("TM"))
         if observed_at_utc is None:
@@ -2614,7 +2639,7 @@ async def fetch_kma_surface_observation(lat: float, lon: float) -> Dict[str, Any
         if freshness_reason is not None:
             raise SurfaceWeatherFetchError(freshness_reason)
         if row.get("STN") != str(station["id"]):
-            raise SurfaceWeatherFetchError(SURFACE_WEATHER_REASON_PARSE)
+            raise SurfaceWeatherFetchError("surface_weather_station_mismatch")
         precipitation = _surface_precipitating(row)
         wind_speed = _surface_float(row.get("WS"))
         direction = _surface_float(row.get("WD"))
@@ -2624,7 +2649,7 @@ async def fetch_kma_surface_observation(lat: float, lon: float) -> Dict[str, Any
         if (wind_speed is None or wind_speed < 0 or direction is None or not 0 <= direction <= 36
                 or temperature is None or temperature < -90 or visibility is None
                 or humidity is None or not 0 <= humidity <= 100):
-            raise SurfaceWeatherFetchError(SURFACE_WEATHER_REASON_PARSE)
+            raise SurfaceWeatherFetchError("surface_weather_missing_fields")
         gust_speed = _surface_float(row.get("GST_WS"))
         if gust_speed is None or gust_speed < 0:
             # No recorded gust is different from a measured gust of zero.

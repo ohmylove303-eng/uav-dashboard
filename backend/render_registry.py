@@ -203,7 +203,11 @@ async def _request_registry(lat, lon, sid):
 
 async def enrich_staging_registry(local: dict, lat: float, lon: float, sid: Optional[str]) -> dict:
     if not (sid and os.getenv("RENDER_EXTERNAL_HOSTNAME") == STAGING_HOST
-            and local.get("registry_reason") == "molit_building_hub_key_not_configured"
+            and local.get("registry_reason") in {
+                "molit_building_hub_key_not_configured", "molit_building_hub_timeout",
+                "molit_building_hub_network_error", "molit_building_hub_upstream_http_502",
+                "molit_building_hub_upstream_http_503", "molit_building_hub_upstream_http_504",
+            }
             and _valid_footprint(local) and _point_in_polygon(lon, lat, local["geometry"])):
         return local
     # Concurrent height, footprint and canyon requests share transport only.

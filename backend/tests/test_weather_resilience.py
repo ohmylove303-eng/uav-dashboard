@@ -94,6 +94,29 @@ class WeatherResilienceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(main._surface_visibility_km(row), 0.45)
         self.assertIsNone(main._parse_kma_surface_row(line))
 
+    def test_json_hourly_observation_requires_named_fields_from_one_record(self):
+        row = {"tm": "202612200500", "stn": 108, "wd": 2, "ws": 1.8, "vs": 45, "gst_ws": -9}
+        text = main.json.dumps({"response": {"body": {"items": {"item": [row]}}}})
+        parsed = main._parse_kma_surface_row(text)
+        self.assertEqual(parsed["STN"], "108")
+        self.assertEqual(parsed["GST_WS"], "-9")
+        self.assertEqual(main._surface_visibility_km(parsed), 0.45)
+        self.assertIsNone(main._parse_kma_surface_row(main.json.dumps([row, row])))
+        self.assertIsNone(main._parse_kma_surface_row('{"error": "bad request"}'))
+
+    async def test_empty_observation_table_is_not_a_bad_credential(self):
+        def handler(url, params):
+            if "sfctm2" in url:
+                return FakeResponse(text="#START7777\n# YYMMDDHHMI STN WD WS GST GST GST\n#7777END")
+            return FakeResponse(status_code=503)
+        with (
+            patch.object(main, "KMA_API_KEY", "test-kma-key"),
+            patch.object(main.httpx, "AsyncClient", side_effect=lambda **kwargs: FakeAsyncClient(handler)),
+        ):
+            result = await main.fetch_weather_safe(37.5665, 126.978)
+        self.assertFalse(result["authoritative"])
+        self.assertEqual(result["reason"], "surface_weather_no_observation")
+
     async def test_asos_missing_gust_does_not_become_a_flight_observation(self):
         text = kma_surface_text(datetime.now(main.KST) - timedelta(minutes=5)).replace("7.8", "-9.0")
         def handler(url, params):
