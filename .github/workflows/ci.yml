@@ -5,6 +5,7 @@ on:
     branches:
       - main
       - master
+      - render-ko-20261219
   pull_request:
 
 jobs:
@@ -23,9 +24,18 @@ jobs:
         working-directory: backend
         run: python -m pip install --upgrade pip && pip install -r requirements.txt
 
+      - name: Check API map
+        run: python scripts/map-routes.py --check
+
       - name: Run backend tests
         working-directory: backend
         run: python -m unittest discover -s tests
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Verify FastAPI response with the Pages client
+        run: python scripts/check-pages-contract.py
 
   frontend:
     runs-on: ubuntu-latest
@@ -44,7 +54,26 @@ jobs:
         working-directory: frontend
         run: npm ci
 
+      - name: Test frontend
+        working-directory: frontend
+        run: npm test
+
       - name: Build frontend
         working-directory: frontend
         run: npm run build
 
+  pages:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: pages
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: pages/package-lock.json
+      - run: npm ci
+      - run: npm run test:harness
+      - run: npm run test:adapter-parity
