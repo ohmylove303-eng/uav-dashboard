@@ -8,7 +8,7 @@ from typing import Optional
 
 import httpx
 
-from building_footprint import _point_in_polygon
+from building_footprint import FIELD_SOURCE_KEYS, _point_in_polygon
 from official_building_registry import building_hub_query_from_management_number
 
 
@@ -25,6 +25,14 @@ FIELDS = {
 
 def _mapping(value):
     return value if isinstance(value, dict) else {}
+
+
+_DIMENSIONS = ("height_m", "floor_count", "far_percent", "bcr_percent")
+_DIMENSION_KEYS = frozenset(key for field in _DIMENSIONS for key in FIELD_SOURCE_KEYS[field])
+
+
+def _geometry_properties(properties):
+    return {k: v for k, v in _mapping(properties).items() if k not in _DIMENSION_KEYS}
 
 
 def _valid_footprint(data):
@@ -84,7 +92,7 @@ def merge_registry(local: dict, data: dict, sid: str) -> Optional[dict]:
     if "height_m" not in fields or (count > 1 and "building_name" not in fields):
         return None
     # Strip local dimensions so a missing registry value cannot inherit a cached estimate.
-    clean = dict(properties)
+    clean = _geometry_properties(properties)
     field_sources = {}
     for key, (provider_key, property_key) in FIELDS.items():
         clean.pop(property_key, None)
@@ -159,4 +167,12 @@ async def enrich_staging_registry(local: dict, lat: float, lon: float, sid: Opti
 
         task.add_done_callback(discard)
     remote = await asyncio.shield(task)
-    return merge_registry(local, remote, sid) or {**local, "registry_reason": "render_registry_unverified"}
+    merged = merge_registry(local, remote, sid)
+    if merged:
+        return merged
+    return {
+        **local, "registry_reason": "render_registry_unverified",
+        "properties": _geometry_properties(local.get("properties")),
+        "field_sources": {k: v for k, v in _mapping(local.get("field_sources")).items()
+                          if k not in _DIMENSIONS},
+    }

@@ -44,6 +44,21 @@ def fixture():
 
 
 class RenderRegistryTests(unittest.IsolatedAsyncioTestCase):
+    async def test_geometry_only_cache_does_not_publish_unverified_dimensions(self):
+        local, remote = fixture()
+        local["properties"].update(height_m=7, floors=6, far_percent=200, bcr_percent=50)
+        local["field_sources"] = {"height_m": {"value": 7}, "floor_count": {"value": 6}}
+        with patch.dict(os.environ, {"RENDER_EXTERNAL_HOSTNAME": registry.STAGING_HOST}), \
+                patch.object(registry, "_read_registry", AsyncMock(return_value=None)):
+            unavailable = await registry.enrich_staging_registry(local, *POINT, SID)
+        self.assertEqual(unavailable["geometry"], RING)
+        self.assertEqual(unavailable["properties"], {"bd_mgt_sn": NUMBER})
+        self.assertEqual(unavailable["field_sources"], {})
+        self.assertEqual(main._build_building_selection(SID, unavailable).fields, {})
+        verified = registry.merge_registry(local, remote, SID)
+        self.assertEqual(verified["properties"], {"bd_mgt_sn": NUMBER, "buld_hg": 42.5})
+        self.assertEqual(local["properties"]["height"], "7")
+
     async def test_simultaneous_reads_share_only_identical_pending_queries(self):
         local, remote = fixture()
         started, finish = asyncio.Event(), asyncio.Event()
