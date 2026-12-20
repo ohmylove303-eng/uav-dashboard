@@ -73,6 +73,7 @@ export default function MapView({
     onLocationSelect,
     pointA = null,
     pointB = null,
+    footprint = null,
     showPrimaryMarker = true
 }) {
     const [vworldStatus, setVworldStatus] = useState('loading')
@@ -132,6 +133,10 @@ export default function MapView({
                     />
                 )}
 
+                {footprint && !vworldReady && (
+                    <Polyline positions={footprint} interactive={false}
+                        pathOptions={{ color: '#0f5289', weight: 3, fill: true, fillColor: '#38bdf8', fillOpacity: 0.28 }} />
+                )}
                 {showPrimaryMarker && <Marker position={[lat, lon]} />}
                 {pointA && (
                     <Marker position={[pointA.lat, pointA.lon]} icon={pointAIcon}>

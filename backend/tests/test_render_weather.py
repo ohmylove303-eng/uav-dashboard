@@ -4,6 +4,8 @@ from unittest.mock import AsyncMock, patch
 
 import main
 import building_footprint
+import httpx
+import surface_reference
 
 
 SID = "3ceb5910-1e8d-408c-8851-5ad792e78ffb"
@@ -24,6 +26,20 @@ def report():
 
 
 class RenderWeatherTests(unittest.IsolatedAsyncioTestCase):
+    async def test_retries_only_a_temporary_reference_failure(self):
+        ok = httpx.Response(200, json=report())
+        for first in (httpx.Response(503), httpx.ReadTimeout("timeout")):
+            with patch.object(httpx.AsyncClient, "get", AsyncMock(side_effect=[first, ok])) as get:
+                obs = await surface_reference.fetch_surface_reference(*POINT, SID)
+                self.assertIsNotNone(obs)
+                self.assertEqual(obs["station_name"], "SEOUL")
+                self.assertEqual(get.await_count, 2)
+        for rejected in (httpx.Response(403), httpx.Response(503, headers={"retry-after": "30"}),
+                         httpx.Response(200, json={**report(), "selection_id": "other"})):
+            with patch.object(httpx.AsyncClient, "get", AsyncMock(return_value=rejected)) as get:
+                self.assertIsNone(await surface_reference.fetch_surface_reference(*POINT, SID))
+                get.assert_awaited_once()
+
     def test_reference_is_recent_local_and_bound_to_the_requested_selection(self):
         from surface_reference import verified_reference
         clean = verified_reference(report(), SID)

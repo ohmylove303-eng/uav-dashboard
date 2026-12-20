@@ -31,6 +31,7 @@ from evaluation_authority import (
 )
 from urban_canyon import measure_facade_gap
 from surface_reference import fetch_surface_reference
+from render_registry import enrich_staging_registry
 from vworld_status import is_vworld_key_expired, is_vworld_maintenance
 from official_building_registry import enrich_verified_footprint, service_key_configured as molit_building_hub_key_configured
 
@@ -3888,6 +3889,7 @@ def _build_official_building_height_evidence(footprint: Optional[Dict[str, Any]]
     building_name = footprint.get("display_name") or properties.get("buld_nm") or properties.get("buld_nm_dc")
     parsed_floors = int(round(floor_count)) if floor_count is not None and floor_count > 0 else None
     if official_height is not None and official_height > 0:
+        sources = footprint.get("field_sources") or {}
         return {
             "available": True,
             "official_available": True,
@@ -3911,8 +3913,8 @@ def _build_official_building_height_evidence(footprint: Optional[Dict[str, Any]]
             "display_name": building_name,
             "height_estimated_from_official_floors": False,
             "field_sources": {
-                "estimated_height_m": {"source": "vworld_wfs", "status": "official_verified", "property_key": "buld_hg", "value": official_height},
-                "estimated_floors": {"source": "vworld_wfs", "status": "official_verified", "property_key": "gro_flo_co", "value": parsed_floors},
+                "estimated_height_m": sources.get("height_m") or {"source": "vworld_wfs", "status": "official_verified", "property_key": "buld_hg", "value": official_height},
+                "estimated_floors": (sources.get("floor_count") or {"source": "vworld_wfs", "status": "official_verified", "property_key": "gro_flo_co", "value": parsed_floors}) if parsed_floors is not None else None,
             },
             "receipt": {
                 "kind": "official_building_height",
@@ -3975,6 +3977,7 @@ try:
         enriched = await enrich_verified_footprint(footprint)
         if selection_id is None:
             return enriched
+        enriched = await enrich_staging_registry(enriched, lat, lon, selection_id)
         result = dict(enriched)
         result["selection_id"] = selection_id
         result["building_selection"] = _build_building_selection(

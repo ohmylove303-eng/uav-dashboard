@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef } from 'react'
+import { forward as toMgrs } from 'mgrs'
 import MapView from './components/MapView'
 import CorridorSimulation from './components/CorridorSimulation'
 import {
@@ -12,7 +13,7 @@ import { getStatusColor, getStatusEmoji } from './status'
 import { judgmentKo, labelKo, reasonKo } from './korean'
 import {
     selectionAt, selectionQuery, evaluationBody, matchesEvaluation,
-    verifiedBuilding, displayWeather, formatNumber
+    selectedSite, displayWeather, formatNumber
 } from './selection'
 import './App.css'
 
@@ -30,6 +31,11 @@ const DRONE_SPECS = {
 }
 
 const DRONE_MODELS = Object.keys(DRONE_SPECS)
+
+function gridReference({ lat, lon }) {
+    if (lat < -80 || lat > 84 || Math.abs(lon) > 180) return '범위 밖'
+    return toMgrs([lon, lat], 5)
+}
 
 function normalizeSourceChain(sourceChain) {
     if (Array.isArray(sourceChain)) {
@@ -194,8 +200,8 @@ function App() {
                         setWeather(null)
                         loadWeather()
                     }, Math.max(0, remaining))
-                } else if (shown.unavailable) {
-                    refresh = setTimeout(loadWeather, 5 * 60000)
+                } else {
+                    refresh = setTimeout(loadWeather, shown.unavailable ? 60000 : 5 * 60000)
                 }
             } catch {
                 if (!active) return
@@ -281,10 +287,9 @@ function App() {
     }[apiHealth.status]
 
     const apiBaseDisplay = normalizeApiBaseUrl(apiBaseUrl) || '기본 서버'
-    const officialBuilding = verifiedBuilding(buildingInfo, location)
-    const height = evaluation
-        ? (evaluation.building_evidence?.official_available ? evaluation.urban_factors?.H : null)
-        : (officialBuilding ? buildingInfo.estimated_height_m : null)
+    const site = selectedSite(location, buildingInfo, evaluation)
+    const height = site?.height_m
+    const buildingReason = evaluation ? evaluation.building_selection?.reason : buildingInfo?.reason
     const gap = evaluation?.canyon_evidence?.official_available ? evaluation.canyon_evidence.facade_gap_m : null
     const layerWindItems = getLayerWindItems(evaluation)
     const droneJudgments = evaluation ? [[formData.drone_model, evaluation.final_judgment]] : []
@@ -359,15 +364,17 @@ function App() {
                                     lat={location.lat}
                                     lon={location.lon}
                                     onLocationSelect={handleLocationSelect}
+                                    footprint={site?.ring}
                                 />
                             </div>
 
                             <div className="map-info">
-                                <span>📍 {location.lat.toFixed(4)}, {location.lon.toFixed(4)}</span>
+                                <span>📍 {location.lat.toFixed(6)}, {location.lon.toFixed(6)}</span>
+                                <span>MGRS {gridReference(location)}</span>
                                 <span className="building-badge">
-                                    {buildingLoading ? '건물 조회 중…' : officialBuilding
-                                        ? '공식 높이 확인' + (buildingInfo.estimated_floors ? ' · ' + buildingInfo.estimated_floors + '층' : '')
-                                        : reasonKo(buildingInfo?.reason || 'official_building_unavailable')}
+                                    {buildingLoading && !evaluation ? '건축물대장 조회 중…' : site
+                                        ? (site.building_name || '건축물대장 확인') + (site.floor_count ? ' · ' + site.floor_count + '층' : '')
+                                        : reasonKo(buildingReason || 'official_building_unavailable')}
                                 </span>
                             </div>
                         </div>
@@ -384,9 +391,9 @@ function App() {
                                     <strong>{gap > 0 ? formatNumber(gap, 2) + ' m' : evaluation ? '미확인' : '판정 시 조회'}</strong>
                                 </label>
                             </div>
-                            {officialBuilding && <div className="form-row">
-                                <label>용적률<strong>{buildingInfo.far_percent == null ? '미확인' : formatNumber(buildingInfo.far_percent, 2) + '%'}</strong></label>
-                                <label>건폐율<strong>{buildingInfo.bcr_percent == null ? '미확인' : formatNumber(buildingInfo.bcr_percent, 2) + '%'}</strong></label>
+                            {site && <div className="form-row">
+                                <label>용적률<strong>{site.far_percent == null ? '미확인' : formatNumber(site.far_percent, 2) + '%'}</strong></label>
+                                <label>건폐율<strong>{site.bcr_percent == null ? '미확인' : formatNumber(site.bcr_percent, 2) + '%'}</strong></label>
                             </div>}
                             <div className="form-row">
                                 <label>
@@ -527,7 +534,7 @@ function App() {
                                         <p><strong>가중치 적용 전 계수:</strong> {formatNumber(urbanFactors.Fcanyon_raw, 2)}</p>
                                         <p><strong>건물 가중치:</strong> {formatNumber(urbanFactors.building_canyon_weight, 3)}</p>
                                         <p><strong>건물 높이와 건물 간격의 비율:</strong> {formatNumber(evaluationHwRatio, 2)}</p>
-                                        <p><strong>고도별 기상자료:</strong> {labelKo(evaluation.profile_source)}</p>
+                                        <p><strong>고도별 기상자료:</strong> {layerWindItems.length ? labelKo(evaluation.profile_source) : '미확인'}</p>
                                         <p><strong>건물 자료:</strong> {labelKo(evaluation.building_source || urbanFactors.building_source)}</p>
                                         <p><strong>기상 자료 출처:</strong> {formatSourceChain(evaluation.weather_source_chain || evaluation.weather?.source_chain)}</p>
                                         <p><strong>건물 자료 출처:</strong> {formatSourceChain(evaluation.building_source_chain || urbanFactors.building_source_chain)}</p>

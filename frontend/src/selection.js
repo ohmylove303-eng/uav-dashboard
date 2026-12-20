@@ -31,6 +31,29 @@ export function verifiedBuilding(data, place) {
         && Number.isFinite(data.estimated_height_m) && data.estimated_height_m > 0
 }
 
+export function selectedSite(place, building, evaluation) {
+    // The evaluation is a fresh server snapshot. Never mix it with a previous height lookup.
+    const source = evaluation || building
+    const site = source?.building_selection
+    if (source?.selection_id !== place.selection_id || site?.selection_id !== place.selection_id) return null
+    const height = evaluation ? evaluation.building_evidence?.height_m : building.estimated_height_m
+    const verified = evaluation ? evaluation.building_evidence?.official_available === true
+        && evaluation.building_evidence?.selection_id === place.selection_id : verifiedBuilding(building, place)
+    const shape = site.official_footprint_receipt
+    const title = site.official_registry_receipt
+    if (!verified || site.status !== 'official_verified' || !(height > 0)
+        || !Number.isFinite(site.fields?.height_m) || Math.abs(site.fields.height_m - height) > 0.051
+        || !site.bd_mgt_sn || title?.bd_mgt_sn !== site.bd_mgt_sn || !title.record_id
+        || title.kind !== 'molit_building_hub_title' || shape?.kind !== 'verified_building_footprint'
+        || shape.point_inside !== true || !Array.isArray(shape.geometry) || shape.geometry.length < 4
+        || !shape.geometry.every(p => Array.isArray(p) && p.length === 2 && p.every(Number.isFinite)
+            && Math.abs(p[0]) <= 180 && Math.abs(p[1]) <= 90)) return null
+    const start = shape.geometry[0]
+    const end = shape.geometry.at(-1)
+    if (start[0] !== end[0] || start[1] !== end[1]) return null
+    return { ...site.fields, ring: shape.geometry.map(([lon, lat]) => [lat, lon]) }
+}
+
 export function displayWeather(data, place, now = Date.now()) {
     if (data?.selection_id !== place.selection_id) return null
     if (data.official_available === true && data.weather_evidence?.authoritative === true

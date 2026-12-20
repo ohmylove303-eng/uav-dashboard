@@ -1,5 +1,6 @@
 """Display-only KMA SYNOP observations. Never passed to flight evaluation."""
 
+import asyncio
 from datetime import datetime, timezone
 import math
 import re
@@ -53,11 +54,19 @@ def verified_reference(payload: dict, selection_id: str) -> Optional[dict]:
 async def fetch_surface_reference(lat: float, lon: float, selection_id: str) -> Optional[dict]:
     if not selection_id or not (-90 <= lat <= 90 and -180 <= lon <= 180):
         return None
-    try:
-        async with httpx.AsyncClient(timeout=5.5, follow_redirects=False) as client:
-            response = await client.get(REFERENCE_URL, params={"lat": lat, "lon": lon, "selection_id": selection_id})
-        if response.status_code == 200:
-            return verified_reference(response.json(), selection_id)
-    except (httpx.HTTPError, ValueError):
-        pass
+    params = {"lat": lat, "lon": lon, "selection_id": selection_id}
+    async with httpx.AsyncClient(timeout=5.5, follow_redirects=False) as client:
+        for attempt in range(2):
+            try:
+                response = await asyncio.wait_for(client.get(REFERENCE_URL, params=params), timeout=5.5)
+                if response.status_code == 200:
+                    return verified_reference(response.json(), selection_id)
+                if response.status_code not in (502, 503, 504) or "retry-after" in response.headers:
+                    return None
+            except (httpx.TimeoutException, httpx.NetworkError, asyncio.TimeoutError):
+                pass
+            except (httpx.HTTPError, ValueError):
+                return None
+            if not attempt:
+                await asyncio.sleep(0.2)
     return None

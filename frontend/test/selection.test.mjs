@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
     selectionAt, selectionQuery, evaluationBody, matchesEvaluation,
-    verifiedBuilding, displayWeather, formatNumber,
+    verifiedBuilding, selectedSite, displayWeather, formatNumber,
 } from '../src/selection.js'
 
 test('같은 지점도 새로 선택하면 새 번호를 발급하고 조회와 판정에 같은 번호를 보낸다', () => {
@@ -45,6 +45,30 @@ test('미확인 건물과 누락 수치는 0으로 표시하지 않는다', () =
     assert.equal(formatNumber(null), '—')
     assert.equal(formatNumber(''), '—')
     assert.equal(formatNumber(0), '0.0')
+})
+
+test('지도 윤곽과 대장 수치가 동일한 선택에 속하며 판정이 실패하면 이전 조회를 재사용하지 않는다', () => {
+    const place = selectionAt(37.5, 127)
+    const selection_id = place.selection_id
+    const shape = { kind: 'verified_building_footprint', point_inside: true,
+        geometry: [[126.9, 37.4], [127.1, 37.4], [127, 37.7], [126.9, 37.4]] }
+    const site = { selection_id, status: 'official_verified', bd_mgt_sn: 'same',
+        fields: { building_name: '대장 이름', height_m: 42.5, floor_count: 12 },
+        official_footprint_receipt: shape, official_registry_receipt: {
+            record_id: '345', kind: 'molit_building_hub_title', bd_mgt_sn: 'same',
+        } }
+    const data = { selection_id, estimated_height_m: 42.5, official_available: true, building_selection: site }
+    const evaluation = { selection_id, building_selection: site,
+        building_evidence: { selection_id, official_available: true, height_m: 42.5 } }
+    assert.deepEqual(selectedSite(place, data, null).ring[0], [37.4, 126.9])
+    assert.equal(selectedSite(place, null, evaluation).floor_count, 12)
+    assert.equal(selectedSite(place, data, { ...evaluation, building_evidence: null }), null)
+    assert.equal(selectedSite(place, data, { ...evaluation, selection_id: 'old' }), null)
+    assert.equal(selectedSite(place, { ...data, estimated_height_m: 45 }, null), null)
+    assert.equal(selectedSite(place, { ...data, building_selection: { ...site, bd_mgt_sn: 'other' } }, null), null)
+    assert.equal(selectedSite(place, { ...data, building_selection: {
+        ...site, official_footprint_receipt: { ...shape, point_inside: false },
+    } }, null), null)
 })
 
 test('자료 없음 응답에 들어 있는 기본값은 버리고 유효한 관측소 자료만 참고용으로 구분한다', () => {

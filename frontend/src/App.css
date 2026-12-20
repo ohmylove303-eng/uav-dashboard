@@ -869,7 +869,7 @@ select:focus-visible {
 
   .api-url-form {
     display: grid;
-    grid-template-columns: 1fr 74px 74px;
+    grid-template-columns: minmax(0, 1fr) 64px 64px;
   }
 
   .api-url-form input {
@@ -877,7 +877,7 @@ select:focus-visible {
   }
 
   .map-info {
-  flex-wrap: wrap;
+    flex-wrap: wrap;
     align-items: flex-start;
     flex-direction: column;
   }
@@ -931,6 +931,14 @@ select:focus-visible {
 }
 
 @media (max-width: 600px) {
+  .main, .left-panel, .right-panel, .map-container, .map-wrapper, .api-url-form, .tab-btn {
+    min-width: 0;
+  }
+
+  .main {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
   .weather-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 8px;

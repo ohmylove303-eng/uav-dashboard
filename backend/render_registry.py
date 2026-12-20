@@ -1,0 +1,133 @@
+"""Read the existing Render registry only for a verified match on Korean staging."""
+
+import asyncio
+import math
+import os
+import re
+from typing import Optional
+
+import httpx
+
+from building_footprint import _point_in_polygon
+from official_building_registry import building_hub_query_from_management_number
+
+
+REGISTRY_URL = "https://uav-dashboard.onrender.com/api/building-footprint"
+STAGING_HOST = "uav-dashboard-staging.onrender.com"
+FIELDS = {
+    "height_m": ("heit", "buld_hg"),
+    "floor_count": ("grndFlrCnt", "gro_flo_co"),
+    "building_name": ("bldNm", "buld_nm"),
+    "far_percent": ("vlRat", "far_percent"),
+    "bcr_percent": ("bcRat", "bcr_percent"),
+}
+
+
+def _mapping(value):
+    return value if isinstance(value, dict) else {}
+
+
+def _valid_footprint(data):
+    return (
+        data.get("available") is True and data.get("official_selection_match") is True
+        and data.get("official_footprint_available") is True and data.get("official_geometry_receipt") is True
+        and data.get("stale_cache") is False and data.get("source_origin") == "vworld_wfs"
+        and data.get("source") in ("vworld_wfs", "vworld_cache_receipt")
+        and isinstance(data.get("geometry"), list) and len(data["geometry"]) >= 4
+    )
+
+
+def _valid_value(key, value):
+    if key == "building_name":
+        return isinstance(value, str) and 0 < len(value.strip()) <= 200
+    if key == "floor_count":
+        return type(value) is int and value > 0
+    if type(value) not in (float, int) or not 0 <= value <= 1e6 or not math.isfinite(value):
+        return False
+    return key != "height_m" or value > 0
+
+
+def merge_registry(local: dict, data: dict, sid: str) -> Optional[dict]:
+    """Check the envelope, both receipts and each field before copying any value."""
+    data = _mapping(data)
+    selection = _mapping(data.get("building_selection"))
+    polygon = _mapping(selection.get("official_footprint_receipt"))
+    receipt = _mapping(selection.get("official_registry_receipt"))
+    properties = _mapping(local.get("properties"))
+    management = properties.get("bd_mgt_sn")
+    count = receipt.get("record_count")
+    origin = _mapping(data.get("properties"))
+    if not (
+        sid and data.get("selection_id") == selection.get("selection_id") == sid
+        and _valid_footprint(local) and _valid_footprint(data)
+        and data.get("official_available") is True
+        and data.get("registry_status") == data.get("status") == selection.get("status") == "official_verified"
+        and not data.get("registry_reason") and not selection.get("reason")
+        and data.get("native_feature_id") == selection.get("native_feature_id") == local.get("native_feature_id")
+        and polygon.get("native_feature_id") == receipt.get("native_feature_id") == local.get("native_feature_id")
+        and polygon.get("kind") == "verified_building_footprint" and polygon.get("point_inside") is True
+        and polygon.get("source_origin") == "vworld_wfs"
+        and data.get("geometry") == polygon.get("geometry") == local.get("geometry")
+        and isinstance(management, str) and re.fullmatch("[0-9]{25}", management)
+        and origin.get("bd_mgt_sn") == selection.get("bd_mgt_sn") == receipt.get("bd_mgt_sn") == management
+        and data.get("registry_receipt") == receipt and receipt.get("kind") == "molit_building_hub_title"
+        and receipt.get("query") and receipt["query"] == building_hub_query_from_management_number(management)
+        and isinstance(receipt.get("record_id"), str) and re.fullmatch("[0-9]{1,50}", receipt["record_id"])
+        and type(count) is int and count > 0
+        and receipt.get("selection") == ("single_record" if count == 1 else "building_name_match")
+        and selection.get("source_chain") == data.get("source_chain") == [local["source"], "molit_building_hub"]
+    ):
+        return None
+
+    fields = _mapping(selection.get("fields"))
+    sources = _mapping(selection.get("field_sources"))
+    if "height_m" not in fields or (count > 1 and "building_name" not in fields):
+        return None
+    # Strip local dimensions so a missing registry value cannot inherit a cached estimate.
+    clean = dict(properties)
+    field_sources = {}
+    for key, (provider_key, property_key) in FIELDS.items():
+        clean.pop(property_key, None)
+        if key not in fields:
+            continue
+        value = fields[key]
+        expected = {"source": "molit_building_hub", "status": "official_verified",
+                    "property_key": provider_key, "value": value}
+        if not (_valid_value(key, value) and sources.get(key) == expected
+                and _mapping(data.get("field_sources")).get(key) == expected
+                and origin.get(property_key) == value):
+            return None
+        clean[property_key] = value
+        field_sources[key] = expected
+    return {
+        **local, "properties": clean, "display_name": clean.get("buld_nm"), "field_sources": field_sources,
+        "source_chain": [local["source"], "molit_building_hub", "render_registry"],
+        "registry_status": "official_verified", "registry_reason": None, "official_building_data": True,
+        "registry_receipt": {key: receipt[key] for key in (
+            "kind", "query", "record_id", "bd_mgt_sn", "record_count", "selection"
+        )} | {"native_feature_id": local.get("native_feature_id")},
+    }
+
+
+async def _read_registry(lat, lon, sid):
+    # The free Render service can take tens of seconds to start after being idle.
+    async with httpx.AsyncClient(timeout=42, follow_redirects=False) as client:
+        response = await client.get(REGISTRY_URL, params={"lat": lat, "lon": lon, "selection_id": sid})
+    if response.status_code != 200 or "application/json" not in response.headers.get("content-type", ""):
+        return None
+    return response.json()
+
+
+async def enrich_staging_registry(local: dict, lat: float, lon: float, sid: Optional[str]) -> dict:
+    if not (sid and os.getenv("RENDER_EXTERNAL_HOSTNAME") == STAGING_HOST
+            and local.get("registry_reason") == "molit_building_hub_key_not_configured"
+            and _valid_footprint(local) and _point_in_polygon(lon, lat, local["geometry"])):
+        return local
+    try:
+        remote = await asyncio.wait_for(_read_registry(lat, lon, sid), timeout=45)
+        merged = merge_registry(local, remote, sid)
+        if merged:
+            return merged
+    except (httpx.HTTPError, ValueError, asyncio.TimeoutError):
+        pass
+    return {**local, "registry_reason": "render_registry_unverified"}
