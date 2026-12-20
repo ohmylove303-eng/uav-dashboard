@@ -1,3 +1,4 @@
+import asyncio
 import copy
 import os
 import unittest
@@ -43,6 +44,32 @@ def fixture():
 
 
 class RenderRegistryTests(unittest.IsolatedAsyncioTestCase):
+    async def test_simultaneous_reads_share_only_identical_pending_queries(self):
+        local, remote = fixture()
+        started, finish = asyncio.Event(), asyncio.Event()
+
+        async def request(*_):
+            started.set()
+            await finish.wait()
+            return remote
+
+        with patch.dict(os.environ, {"RENDER_EXTERNAL_HOSTNAME": registry.STAGING_HOST}), \
+                patch.object(registry, "_read_registry", AsyncMock(side_effect=request)) as read:
+            tasks = [asyncio.create_task(registry.enrich_staging_registry(local, lat, lon, sid))
+                     for lat, lon, sid in [(*POINT, SID)] * 3 + [
+                         (*POINT, SID[:-1] + "4"), (37.501, 127, SID)]]
+            await asyncio.wait_for(started.wait(), timeout=2)
+            tasks[0].cancel()
+            finish.set()
+            results = await asyncio.gather(*tasks, return_exceptions=True)
+            self.assertIsInstance(results[0], asyncio.CancelledError)
+            self.assertEqual(read.await_count, 3)
+            self.assertEqual(results[1]["registry_status"], "official_verified")
+            self.assertEqual(results[2]["registry_status"], "official_verified")
+            self.assertEqual(results[3]["registry_reason"], "render_registry_unverified")
+            await registry.enrich_staging_registry(local, *POINT, SID)
+            self.assertEqual(read.await_count, 4)
+
     def test_binding_uses_only_receipted_fields_and_keeps_local_geometry(self):
         local, remote = fixture()
         result = registry.merge_registry(local, remote, SID)

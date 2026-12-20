@@ -118,11 +118,10 @@ async def _read_registry(lat, lon, sid):
     return response.json()
 
 
-async def enrich_staging_registry(local: dict, lat: float, lon: float, sid: Optional[str]) -> dict:
-    if not (sid and os.getenv("RENDER_EXTERNAL_HOSTNAME") == STAGING_HOST
-            and local.get("registry_reason") == "molit_building_hub_key_not_configured"
-            and _valid_footprint(local) and _point_in_polygon(lon, lat, local["geometry"])):
-        return local
+_pending = {}
+
+
+async def _request_registry(lat, lon, sid):
     try:
         deadline = asyncio.get_running_loop().time() + 45
         remote = await asyncio.wait_for(_read_registry(lat, lon, sid), timeout=45)
@@ -135,9 +134,29 @@ async def enrich_staging_registry(local: dict, lat: float, lon: float, sid: Opti
             await asyncio.sleep(0.3)
             remote = await asyncio.wait_for(_read_registry(lat, lon, sid),
                                             timeout=min(8, deadline - asyncio.get_running_loop().time()))
-        merged = merge_registry(local, remote, sid)
-        if merged:
-            return merged
+        return remote
     except (httpx.HTTPError, ValueError, asyncio.TimeoutError):
-        pass
-    return {**local, "registry_reason": "render_registry_unverified"}
+        return None
+
+
+async def enrich_staging_registry(local: dict, lat: float, lon: float, sid: Optional[str]) -> dict:
+    if not (sid and os.getenv("RENDER_EXTERNAL_HOSTNAME") == STAGING_HOST
+            and local.get("registry_reason") == "molit_building_hub_key_not_configured"
+            and _valid_footprint(local) and _point_in_polygon(lon, lat, local["geometry"])):
+        return local
+    # Concurrent height, footprint and canyon requests share transport only.
+    # Every caller still checks its own local geometry and the full receipt.
+    loop = asyncio.get_running_loop()
+    key = (loop, lat, lon, sid)
+    task = _pending.get(key)
+    if task is None or task.done():
+        task = loop.create_task(_request_registry(lat, lon, sid))
+        _pending[key] = task
+
+        def discard(done):
+            if _pending.get(key) is done:
+                _pending.pop(key)
+
+        task.add_done_callback(discard)
+    remote = await asyncio.shield(task)
+    return merge_registry(local, remote, sid) or {**local, "registry_reason": "render_registry_unverified"}
