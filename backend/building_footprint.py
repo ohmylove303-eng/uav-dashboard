@@ -21,7 +21,7 @@ import urllib.parse
 import urllib.request
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
-from vworld_status import is_vworld_key_expired, is_vworld_maintenance
+from vworld_status import is_vworld_key_expired, is_vworld_maintenance, registered_domain, vworld_referer
 
 
 VWORLD_WFS_ENDPOINT = "https://api.vworld.kr/req/wfs"
@@ -37,7 +37,6 @@ OVERPASS_ENDPOINTS = [
 ]
 DEFAULT_SEARCH_RADIUS_M = 40
 DEFAULT_MAX_FEATURES = 25
-DEFAULT_VWORLD_REFERER = "http://localhost:8000/"
 DEFAULT_VWORLD_TYPENAME = "lt_c_spbd"
 WEB_MERCATOR_ORIGIN_SHIFT = 20_037_508.34
 BUILDING_KEYWORDS = ("bldg", "build", "building", "건물", "bd")
@@ -713,7 +712,7 @@ def _request_headers() -> Dict[str, str]:
     return {
         "Accept": "application/json, application/xml, text/xml, */*",
         "User-Agent": "UAV-Dash/3.0 render footprint proxy",
-        "Referer": os.getenv("VWORLD_REFERER", DEFAULT_VWORLD_REFERER),
+        "Referer": vworld_referer(),
         "Connection": "close",
     }
 
@@ -807,7 +806,7 @@ def _fetch_official_building_collection_payload_sync(
         "EXCEPTIONS": "text/xml",
         "BBOX": bbox,
         "APIKEY": api_key,
-        "DOMAIN": os.getenv("VWORLD_REFERER", DEFAULT_VWORLD_REFERER),
+        "DOMAIN": registered_domain(vworld_referer()),
     }
     api_params = {
         "SERVICE": "WFS",
@@ -820,6 +819,7 @@ def _fetch_official_building_collection_payload_sync(
         "EXCEPTIONS": "text/xml",
         "BBOX": bbox,
         "key": api_key,
+        "domain": registered_domain(vworld_referer()),
     }
     attempts = (
         (VWORLD_MAP_WFS_ENDPOINT, map_params, "vworld_map_wfs"),
@@ -830,7 +830,7 @@ def _fetch_official_building_collection_payload_sync(
         try:
             payload_text = _fetch_text_with_retries_sync(
                 params,
-                timeout_s=10.0,
+                timeout_s=7.0,
                 retries=1,
                 endpoint=endpoint,
             )

@@ -41,6 +41,7 @@ const labels = new Map(Object.entries({
     canyon_target_identifier_mismatch: '대상 건물 불일치', missing_vworld_data_api_key: '브이월드 자료 인증키 미설정',
     official_gis_bridge_timeout: '공간정보 중계 응답 시간 초과', official_gis_bridge_unavailable: '공간정보 중계 연결 불가',
     surface_weather_auth_denied: '지상 기상자료 인증 거부', surface_weather_unconfigured: '지상 기상자료 인증 미설정',
+    surface_gust_unobserved: '지상 돌풍 관측값 없음', surface_weather_parse_error: '지상 관측자료 형식 또는 필수값 미확인',
     surface_weather_timeout: '지상 관측 응답 시간 초과', surface_weather_upstream_unavailable: '지상 관측자료 수신 불가',
     weather_unavailable: '기상자료 없음', upper_air_profile_unavailable: '고층 관측자료 없음',
     wind_profiler_unavailable: '고도별 바람 관측자료 없음', non_authoritative_weather: '공식 기상자료 미확인',

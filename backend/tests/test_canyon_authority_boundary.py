@@ -94,6 +94,7 @@ class CanyonAuthorityBoundaryTests(unittest.TestCase):
             126.9779451,
             selection_id=SELECTION_ID,
             target_identifier={"kind": "native_feature_id", "value": "lt_c_spbd.7"},
+            server_road={"available": False, "official_available": False},
         )
         self.assertEqual(payload["final_judgment"], "HOLD")
         self.assertFalse(payload["official_available"])
@@ -165,6 +166,7 @@ class CanyonAuthorityBoundaryTests(unittest.TestCase):
             126.9779451,
             selection_id=SELECTION_ID,
             target_identifier={"kind": "native_feature_id", "value": "lt_c_spbd.7"},
+            server_road={"available": False, "official_available": False},
         )
         self.assertEqual(response.selection_id, SELECTION_ID)
         self.assertTrue(response.official_available)
@@ -238,6 +240,7 @@ class CanyonAuthorityBoundaryTests(unittest.TestCase):
                     126.9779451,
                     selection_id=SELECTION_ID,
                     target_identifier={"kind": "native_feature_id", "value": "lt_c_spbd.7"},
+                    server_road={"available": False, "official_available": False},
                 )
                 if unavailable_reason is not None:
                     self.assertEqual(payload["final_judgment"], "HOLD")

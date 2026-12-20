@@ -2,7 +2,16 @@
 
 import json
 import re
+import os
 from urllib.parse import urlsplit
+
+
+def vworld_referer() -> str:
+    return (os.getenv("VWORLD_REFERER") or os.getenv("VWORLD_DOMAIN") or "https://uav-vercel.pages.dev/").strip()
+
+
+def registered_domain(referer: str) -> str:
+    return urlsplit(referer if "://" in referer else "//" + referer).netloc
 
 
 def is_vworld_key_expired(text: str) -> bool:

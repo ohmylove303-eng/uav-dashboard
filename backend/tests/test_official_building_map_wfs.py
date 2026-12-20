@@ -72,7 +72,7 @@ class OfficialBuildingMapWfsTests(unittest.TestCase):
         ring = result["features"][0]["ring"]
         self.assertTrue(all(120.0 < point[0] < 130.0 and 30.0 < point[1] < 40.0 for point in ring))
 
-    def test_collection_uses_api_wfs_without_domain_when_map_wfs_fails(self):
+    def test_collection_uses_registered_domain_when_map_wfs_fails(self):
         payload = {
             "type": "FeatureCollection",
             "features": [{
@@ -103,7 +103,8 @@ class OfficialBuildingMapWfsTests(unittest.TestCase):
         self.assertEqual(result["source_origin"], "vworld_api_wfs")
         self.assertEqual(calls[1][0], building_footprint.VWORLD_WFS_ENDPOINT)
         self.assertEqual(calls[1][1]["key"], "server-only-key")
-        self.assertNotIn("DOMAIN", calls[1][1])
+        self.assertEqual(calls[1][1]["domain"], "uav-vercel.pages.dev")
+        self.assertEqual(calls[0][1]["DOMAIN"], calls[1][1]["domain"])
 
 
 class OfficialBuildingClickTests(unittest.IsolatedAsyncioTestCase):

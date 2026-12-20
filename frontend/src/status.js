@@ -9,6 +9,25 @@ export function getStatusLabel(status) {
     return status === 'NO_GO' ? 'NO-GO' : status
 }
 
+export function projectCorridor(data) {
+    const isDecision = status => Object.hasOwn(STATUS_WEIGHT, status)
+    const verified = data.official_available === true && data.stale_cache !== true
+        && isDecision(data.overall_judgment) && data.segments.length > 0
+        && data.segments.every(segment => isDecision(segment.status))
+        && getStatusLabel(data.overall_judgment) === getWorstStatus(data.segments.map(segment => segment.status))
+    const recommend = verified && data.overall_judgment === 'GO'
+    return {
+        ...data,
+        official_available: verified,
+        overall_judgment: verified ? data.overall_judgment : 'HOLD',
+        segments: verified ? data.segments : data.segments.map(segment => ({
+            ...segment, status: 'HOLD', reason: data.reason || 'authoritative inputs unavailable'
+        })),
+        recommended_altitude: recommend ? data.recommended_altitude : null,
+        alternative_route: recommend ? data.alternative_route : null
+    }
+}
+
 export function getStatusColor(status) {
     switch (getStatusLabel(status)) {
         case 'GO': return '#22c55e'

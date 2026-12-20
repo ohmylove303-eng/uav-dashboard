@@ -97,7 +97,7 @@ class EvaluationQualityGateTests(unittest.TestCase):
             selection_id=SELECTION_ID,
         )
 
-    def test_all_official_inputs_allow_a_normal_verdict(self):
+    def official_response(self):
         with (
             patch.object(main, "_lookup_building_selection", AsyncMock(return_value=server_building())),
             patch.object(main, "fetch_weather_safe", AsyncMock(return_value=dict(self.authoritative_weather))),
@@ -107,8 +107,10 @@ class EvaluationQualityGateTests(unittest.TestCase):
             patch.object(main, "fetch_road_width_evidence", AsyncMock(return_value=self.base_payload["road_evidence"])),
             patch.object(main, "fetch_canyon_width_evidence", AsyncMock(return_value=self.base_payload["canyon_evidence"])),
         ):
-            response = self.client.post("/api/evaluate", json=self.base_payload)
+            return self.client.post("/api/evaluate", json=self.base_payload)
 
+    def test_all_official_inputs_allow_a_normal_verdict(self):
+        response = self.official_response()
         self.assertEqual(response.status_code, 200)
         payload = response.json()
         self.assertNotEqual(payload["final_judgment"], "HOLD")

@@ -176,6 +176,7 @@ class RoadWidthRouteTests(unittest.TestCase):
         self.assertFalse(payload["official_available"])
         self.assertEqual(payload["source"], "official_road_right_of_way_unavailable")
         self.assertEqual(payload["reason"], "upstream_status_502")
+        self.assertEqual(len(_FakeAsyncClient.calls), 2)
         self.assertIsNone(payload["width_m"])
         self.assertIsNone(payload["lane_count"])
 

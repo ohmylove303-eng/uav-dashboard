@@ -82,6 +82,32 @@ class WeatherResilienceTests(unittest.IsolatedAsyncioTestCase):
         main.WEATHER_CACHE.clear()
         main.WEATHER_LAST_GOOD_CACHE.clear()
 
+    def test_asos_split_header_and_visibility_in_tens_of_meters(self):
+        line = ("202612200500 108 2 1.8 -9 -9.0 -9 1012.3 1018.0 -9 -9.0 -5.5 -8.4 71 3.0 "
+                "-9.0 -9.0 -9.0 -9.0 -9.0 -9.0 -9 -9 -9 4 2 12 -9 -9 -9 -9 45 0 0")
+        row = main._parse_kma_surface_row(
+            "#START7777\n# YYMMDDHHMI STN WD WS GST GST GST PA PS PT PR TA TD HM PV RN\n"
+            "# KST ID 16 m/s WD WS TM hPa hPa\n" + line + "\n#7777END")
+        self.assertEqual(row["TM"], "202612200500")
+        self.assertEqual(row["GST_WS"], "-9.0")
+        self.assertEqual(row["TA"], "-5.5")
+        self.assertEqual(main._surface_visibility_km(row), 0.45)
+        self.assertIsNone(main._parse_kma_surface_row(line))
+
+    async def test_asos_missing_gust_does_not_become_a_flight_observation(self):
+        text = kma_surface_text(datetime.now(main.KST) - timedelta(minutes=5)).replace("7.8", "-9.0")
+        def handler(url, params):
+            return FakeResponse(text=text) if "sfctm2" in url else FakeResponse(status_code=503)
+        with (
+            patch.object(main, "KMA_API_KEY", "test-kma-key"),
+            patch.object(main.httpx, "AsyncClient", side_effect=lambda **kwargs: FakeAsyncClient(handler)),
+        ):
+            weather = await main.fetch_weather_safe(37.5665, 126.978)
+        self.assertFalse(weather["authoritative"])
+        self.assertEqual(weather["reason"], "surface_gust_unobserved")
+        self.assertIsNone(main._public_weather(weather)["gust_speed"])
+        self.assertEqual(weather["reference_observation"]["wind_speed_mps"], 5.0)
+
     async def test_fetch_weather_safe_uses_fresh_kma_cache_during_timeout(self):
         cache_key = main._cache_key_for_latlon(37.5665, 126.9780)
         main._cache_set(

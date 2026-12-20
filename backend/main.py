@@ -33,7 +33,7 @@ from urban_canyon import measure_facade_gap
 from surface_reference import fetch_surface_reference
 from minute_reference import fetch_minute_reference
 from render_registry import enrich_staging_registry, map_geometry_receipt, map_height_receipt
-from vworld_status import is_vworld_key_expired, is_vworld_maintenance
+from vworld_status import is_vworld_key_expired, is_vworld_maintenance, registered_domain, vworld_referer as _vworld_referer
 from official_building_registry import enrich_verified_footprint, service_key_configured as molit_building_hub_key_configured
 
 LOGGER = logging.getLogger(__name__)
@@ -266,7 +266,7 @@ WIND_PROFILER_CACHE: Dict[str, Dict[str, Any]] = {}
 WEATHER_LAST_GOOD_CACHE: Dict[str, Dict[str, Any]] = {}
 UPPER_AIR_LAST_GOOD_CACHE: Dict[str, Dict[str, Any]] = {}
 WIND_PROFILER_LAST_GOOD_CACHE: Dict[str, Dict[str, Any]] = {}
-KMA_SURFACE_REQUEST_TIMEOUT_S = float(os.getenv("KMA_SURFACE_REQUEST_TIMEOUT_S", "2.0"))
+KMA_SURFACE_REQUEST_TIMEOUT_S = float(os.getenv("KMA_SURFACE_REQUEST_TIMEOUT_S", "6.0"))
 OPEN_METEO_DISPLAY_REQUEST_TIMEOUT_S = float(os.getenv("OPEN_METEO_DISPLAY_REQUEST_TIMEOUT_S", "2.0"))
 KMA_UPPER_AIR_REQUEST_TIMEOUT_S = float(os.getenv("KMA_UPPER_AIR_REQUEST_TIMEOUT_S", "3.5"))
 KMA_WIND_PROFILER_REQUEST_TIMEOUT_S = float(os.getenv("KMA_WIND_PROFILER_REQUEST_TIMEOUT_S", "2.5"))
@@ -1127,10 +1127,6 @@ def _vworld_api_key() -> Optional[str]:
     return None
 
 
-def _vworld_referer() -> str:
-    return str(os.getenv("VWORLD_REFERER") or os.getenv("VWORLD_DOMAIN") or "https://uav-vercel.pages.dev/").strip()
-
-
 def _official_gis_readiness() -> Dict[str, Any]:
     """Expose deployment readiness without ever returning a credential or bridge URL."""
     vworld_data_key_configured = bool(_vworld_api_key())
@@ -1323,9 +1319,7 @@ def _normalize_road_candidate(feature: Dict[str, Any], lat: float, lon: float) -
 
 def _build_vworld_wfs_request_url(endpoint: Dict[str, str], bbox: str, key: str, referer: str) -> str:
     url = httpx.URL(endpoint["url"])
-    registered_domain = referer
-    if "://" in referer:
-        registered_domain = httpx.URL(referer).netloc.decode("ascii")
+    domain = registered_domain(referer)
     params = {
         "service" if endpoint["mode"] == "api" else "SERVICE": "WFS",
         "request" if endpoint["mode"] == "api" else "REQUEST": "GetFeature",
@@ -1340,10 +1334,10 @@ def _build_vworld_wfs_request_url(endpoint: Dict[str, str], bbox: str, key: str,
     }
     if endpoint["mode"] == "api":
         params["key"] = key
-        params["domain"] = registered_domain
+        params["domain"] = domain
     else:
         params["APIKEY"] = key
-        params["DOMAIN"] = registered_domain
+        params["DOMAIN"] = domain
     return str(url.copy_merge_params(params))
 
 
@@ -1429,7 +1423,8 @@ async def fetch_road_width_evidence(lat: float, lon: float, road_name: Optional[
                 selected["source_chain"] = ["vworld_wfs", selected.get("source", "official_road_right_of_way"), VWORLD_ROAD_LAYER]
                 selected["reason"] = "official_road_right_of_way" if selected.get("official_available") else "official_road_lanes_estimate"
                 return selected
-            if last_reason in ("vworld_maintenance", "vworld_key_expired"):
+            # Widening the bounding box cannot fix an outage or authorization error.
+            if last_reason != "road_feature_not_matched":
                 break
 
     return {
@@ -1927,6 +1922,7 @@ async def fetch_canyon_width_evidence(
     road_name: Optional[str] = None,
     selection_id: Optional[str] = None,
     target_identifier: Optional[Dict[str, str]] = None,
+    server_road: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     if not selection_id:
         return _bind_unavailable_canyon_to_selection(
@@ -1973,10 +1969,7 @@ async def fetch_canyon_width_evidence(
             selection_id,
         )
 
-    road_evidence, collection = await asyncio.gather(
-        fetch_road_width_evidence(lat, lon, road_name=road_name),
-        lookup_official_building_collection(lat, lon),
-    )
+    road_evidence = server_road if server_road is not None else await fetch_road_width_evidence(lat, lon, road_name=road_name)
     road_paths = road_evidence.get("geometry_paths") or []
     if not road_evidence.get("official_available") or not road_evidence.get("geometry_receipt") or not road_paths:
         return _bind_unavailable_canyon_to_selection(
@@ -1990,6 +1983,7 @@ async def fetch_canyon_width_evidence(
             selection_id,
         )
 
+    collection = await lookup_official_building_collection(lat, lon)
     if not collection.get("official_available"):
         return _bind_unavailable_canyon_to_selection(
             _with_official_gis_bridge_fallback_provenance(
@@ -2432,6 +2426,8 @@ async def fetch_weather(lat: float, lon: float) -> Dict:
         kma_error = error
         surface_weather = None
 
+    if surface_weather is not None and not surface_weather.get("authoritative"):
+        return surface_weather
     open_meteo = await fetch_open_meteo_surface_display(lat, lon)
     if surface_weather is not None:
         merged = dict(surface_weather)
@@ -2474,23 +2470,28 @@ def latest_kma_surface_cycles(now_kst: Optional[datetime] = None, limit: int = 4
     return cycles
 
 
+# KMA API Hub 1.1, kma_sfctm2. The two printed header rows repeat GST, RN and CA.
+_ASOS_COLUMNS = (
+    "TM STN WD WS GST_WD GST_WS GST_TM PA PS PT PR TA TD HM PV RN RN_DAY RN_INT "
+    "SD_HR3 SD_DAY SD_TOT WC WP WW CA_TOT CA_MID CH_MIN CT CT_TOP CT_MID CT_LOW VS"
+).split()
+
+
 def _parse_kma_surface_row(text: str) -> Optional[Dict[str, str]]:
-    header: Optional[List[str]] = None
-    for raw_line in text.splitlines():
-        line = raw_line.strip()
-        if not line:
+    header = None
+    for raw in text.splitlines():
+        tokens = raw.lstrip().lstrip("#").split()
+        if not tokens:
             continue
-        cleaned = line.lstrip("#").strip()
-        if not cleaned:
+        if tokens[:4] in (["YYMMDDHHMI", "STN", "WD", "WS"], ["YYYYMMDDHHMI", "STN", "WD", "WS"]):
+            if tokens[4:7] == ["GST"] * 3:
+                header = _ASOS_COLUMNS
             continue
-        tokens = cleaned.split()
-        if "TM" in tokens and "STN" in tokens:
+        if tokens[:4] == ["TM", "STN", "WD", "WS"] and "GST_WS" in tokens and "VS" in tokens:
             header = tokens
             continue
-        if header is None or len(tokens) < len(header):
-            continue
-        values = tokens[: len(header) - 1] + [" ".join(tokens[len(header) - 1 :])]
-        return dict(zip(header, values))
+        if header and not raw.lstrip().startswith("#") and len(tokens) >= len(header):
+            return dict(zip(header, tokens))
     return None
 
 
@@ -2506,13 +2507,9 @@ def _surface_precipitating(row: Dict[str, str]) -> bool:
     return any(token in current_weather for token in ("비", "눈", "소나기", "진눈깨비", "우박"))
 
 
-def _surface_visibility_km(row: Dict[str, str]) -> float:
+def _surface_visibility_km(row: Dict[str, str]) -> Optional[float]:
     visibility = _surface_float(row.get("VS"))
-    if visibility is None:
-        return 10.0
-    if visibility > 60:
-        return round(visibility / 100.0, 3)
-    return round(visibility, 3)
+    return round(visibility / 100.0, 3) if visibility is not None and visibility >= 0 else None
 
 
 def _surface_wind_direction_deg(row: Dict[str, str]) -> float:
@@ -2579,7 +2576,8 @@ async def fetch_kma_surface_observation(lat: float, lon: float) -> Dict[str, Any
     station = nearest_kma_surface_station(lat, lon)
     last_http_status: Optional[int] = None
     last_http_reason: Optional[str] = None
-    for cycle in latest_kma_surface_cycles():
+    # Older whole-hour observations are already outside the 60-minute receipt lifetime.
+    for cycle in latest_kma_surface_cycles(limit=1):
         try:
             async with httpx.AsyncClient(timeout=KMA_SURFACE_REQUEST_TIMEOUT_S) as client:
                 response = await client.get(
@@ -2615,21 +2613,43 @@ async def fetch_kma_surface_observation(lat: float, lon: float) -> Dict[str, Any
         freshness_reason = _surface_weather_freshness_reason(observed_at_utc)
         if freshness_reason is not None:
             raise SurfaceWeatherFetchError(freshness_reason)
+        if row.get("STN") != str(station["id"]):
+            raise SurfaceWeatherFetchError(SURFACE_WEATHER_REASON_PARSE)
         precipitation = _surface_precipitating(row)
-        wind_speed = _surface_float(row.get("WS")) or 0.0
+        wind_speed = _surface_float(row.get("WS"))
+        direction = _surface_float(row.get("WD"))
+        visibility = _surface_visibility_km(row)
+        temperature = _surface_float(row.get("TA"))
+        humidity = _surface_float(row.get("HM"))
+        if (wind_speed is None or wind_speed < 0 or direction is None or not 0 <= direction <= 36
+                or temperature is None or temperature < -90 or visibility is None
+                or humidity is None or not 0 <= humidity <= 100):
+            raise SurfaceWeatherFetchError(SURFACE_WEATHER_REASON_PARSE)
         gust_speed = _surface_float(row.get("GST_WS"))
+        if gust_speed is None or gust_speed < 0:
+            # No recorded gust is different from a measured gust of zero.
+            result = _make_weather_unavailable("surface_gust_unobserved")
+            distance = haversine_distance_m(RoutePoint(lat=lat, lon=lon),
+                                             RoutePoint(lat=station["lat"], lon=station["lon"]))
+            result["reference_observation"] = {
+                "source": "kma_asos_hourly", "station_id": station["id"], "station_name": station["name"],
+                "observed_at_utc": observed_at_utc.isoformat(), "distance_km": round(distance / 1000, 2),
+                "wind_speed_mps": wind_speed, "wind_direction_deg": _surface_wind_direction_deg(row),
+                "visibility_km": visibility, "temperature_c": temperature,
+            }
+            return result
         sea_level_pressure = _surface_float(row.get("PS"))
         local_pressure = _surface_float(row.get("PA"))
         result = {
             "wind_speed": round(wind_speed, 3),
-            "gust_speed": round(gust_speed if gust_speed is not None else wind_speed, 3),
+            "gust_speed": round(gust_speed, 3),
             "wind_direction": _surface_wind_direction_deg(row),
-            "visibility": _surface_visibility_km(row),
+            "visibility": visibility,
             "precipitation_prob": 100 if precipitation else 0,
             "weather_code": 61 if precipitation else 0,
-            "temperature": _surface_float(row.get("TA")) or 20.0,
+            "temperature": temperature,
             "dew_point": _surface_float(row.get("TD")) or 15.0,
-            "humidity": int(round(_surface_float(row.get("HM")) or 50.0)),
+            "humidity": int(round(humidity)),
             "cloud_cover": int(round((_surface_float(row.get("CA_TOT")) or 0.0) * 10.0)),
             "pressure_hpa": sea_level_pressure if sea_level_pressure is not None else (local_pressure or 1013.25),
             "sunrise": "06:00",
@@ -3301,9 +3321,10 @@ async def get_weather_api(
         upper_air_available=bool(upper_air),
         wind_profiler_available=bool(wind_profiler),
     )
+    observation = w.pop("reference_observation", None)
     reference = None
     if include_reference and selection_id and not weather_evidence.get("authoritative"):
-        reference = await fetch_surface_reference(lat, lon, selection_id)
+        reference = observation or await fetch_surface_reference(lat, lon, selection_id)
         if reference is None and -90 <= lat <= 90 and -180 <= lon <= 180:
             station = nearest_kma_surface_station(lat, lon)
             distance = haversine_distance_m(RoutePoint(lat=lat, lon=lon),
@@ -3501,6 +3522,7 @@ async def evaluate_flight(request: EvaluationRequest):
         request.longitude,
         selection_id=request.selection_id,
         target_identifier=_canyon_target_identifier(building_selection),
+        server_road=raw_road_evidence,
     )
     if request.selection_id is not None:
         raw_canyon_evidence = _bind_canyon_evidence_to_selection(
@@ -3818,7 +3840,8 @@ async def analyze_corridor(request: CorridorAnalysisRequest):
             "id": idx + 1,
             "start_percent": round(start_ratio * 100, 1),
             "end_percent": round(end_ratio * 100, 1),
-            "status": segment_status.value,
+            "status": JudgmentLevel.HOLD.value,
+            "simulation_status": segment_status.value,
             "wind_speed": round(weather["wind_speed"], 1),
             "ews": round(ews, 1),
             "building_height": round(building_height, 1),
@@ -3834,16 +3857,11 @@ async def analyze_corridor(request: CorridorAnalysisRequest):
             "weather_source": weather.get("source", "unknown"),
             "weather_source_chain": weather_source_chain,
             "weather_profile_source": weather.get("profile_source"),
-            "reason": " / ".join(reasons) if reasons else "안전 통과 가능"
+            "reason": "building_height_heuristic",
+            "simulation_reasons": reasons,
         })
 
-    overall = worst_judgment([JudgmentLevel(segment["status"]) for segment in segments])
-    max_building_height = max(segment["building_height"] for segment in segments)
-    recommended_altitude = request.altitude
-    if overall == JudgmentLevel.NO_GO:
-        recommended_altitude = max(request.altitude + 20, max_building_height + 15)
-    elif overall == JudgmentLevel.RESTRICT:
-        recommended_altitude = max(request.altitude, max_building_height + 10)
+    overall = worst_judgment([JudgmentLevel(segment["simulation_status"]) for segment in segments])
     building_source_chain = _normalize_source_chain(*(segment["building_source_chain"] for segment in segments))
     building_confidence = round(
         sum(float(segment.get("building_confidence", 0.0)) for segment in segments) / len(segments),
@@ -3858,8 +3876,8 @@ async def analyze_corridor(request: CorridorAnalysisRequest):
         "official_available": False,
         "reason": "building_height_heuristic",
         "segments": segments,
-        "recommended_altitude": round(recommended_altitude, 1),
-        "alternative_route": "고층/강풍 구간 우회 권장" if overall == JudgmentLevel.NO_GO else None,
+        "recommended_altitude": None,
+        "alternative_route": None,
         "weather_source": weather.get("source", "unknown"),
         "weather_source_chain": weather_source_chain,
         "weather_profile_source": weather.get("profile_source"),

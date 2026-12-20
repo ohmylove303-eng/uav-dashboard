@@ -185,6 +185,14 @@ class DataPipelineTests(unittest.IsolatedAsyncioTestCase):
         with patch.object(main, "fetch_weather_safe", AsyncMock(return_value=weather_payload)):
             response = await main.analyze_corridor(request)
 
+        self.assertEqual(response["overall_judgment"], "HOLD")
+        self.assertIsNone(response["recommended_altitude"])
+        self.assertIsNone(response["alternative_route"])
+        self.assertEqual(len(response["segments"]), request.segment_count)
+        for segment in response["segments"]:
+            self.assertEqual(segment["status"], "HOLD")
+            self.assertEqual(segment["reason"], "building_height_heuristic")
+            self.assertIn(segment["simulation_status"], {"GO", "RESTRICT", "NO_GO"})
         self.assertCountEqual(response["weather_source_chain"], ["open_meteo_surface"])
         self.assertTrue(response["building_source_chain"])
         first_segment = response["segments"][0]

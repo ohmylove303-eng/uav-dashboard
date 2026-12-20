@@ -1,6 +1,6 @@
 import { useState, useCallback, useRef, useEffect } from 'react'
 import { judgmentKo, labelKo, reasonKo } from '../korean'
-import { getStatusColor, getStatusEmoji } from '../status'
+import { getStatusColor, getStatusEmoji, projectCorridor } from '../status'
 import MapView from './MapView'
 import { fetchJson } from '../api'
 import './CorridorSimulation.css'
@@ -104,7 +104,7 @@ function CorridorSimulation({ apiBaseUrl = '' }) {
             if (!Array.isArray(data.segments) || data.segments.length !== settings.segmentCount) {
                 throw new Error('invalid_segments')
             }
-            setAnalysis(data)
+            setAnalysis(projectCorridor(data))
         } catch {
             if (!controller.signal.aborted) setError('판단 보류 · 경로 분석 결과를 받지 못했습니다.')
         } finally {
