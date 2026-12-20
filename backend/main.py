@@ -31,6 +31,7 @@ from evaluation_authority import (
 )
 from urban_canyon import measure_facade_gap
 from surface_reference import fetch_surface_reference
+from minute_reference import fetch_minute_reference
 from render_registry import enrich_staging_registry
 from vworld_status import is_vworld_key_expired, is_vworld_maintenance
 from official_building_registry import enrich_verified_footprint, service_key_configured as molit_building_hub_key_configured
@@ -3303,6 +3304,11 @@ async def get_weather_api(
     reference = None
     if include_reference and selection_id and not weather_evidence.get("authoritative"):
         reference = await fetch_surface_reference(lat, lon, selection_id)
+        if reference is None and -90 <= lat <= 90 and -180 <= lon <= 180:
+            station = nearest_kma_surface_station(lat, lon)
+            distance = haversine_distance_m(RoutePoint(lat=lat, lon=lon),
+                                            RoutePoint(lat=station["lat"], lon=station["lon"]))
+            reference = await fetch_minute_reference(station, distance / 1000)
     return _attach_api_contract(
         {
             "weather": _public_weather(w),

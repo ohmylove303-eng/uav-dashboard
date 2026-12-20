@@ -102,3 +102,16 @@ class RenderRegistryTests(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(result["registry_status"], "unavailable")
                     self.assertNotIn("secret", str(result))
                     self.assertNotIn("buld_hg", result["properties"])
+
+    async def test_only_explicit_transient_registry_failure_can_retry(self):
+        local, remote = fixture()
+        with patch.dict(os.environ, {"RENDER_EXTERNAL_HOSTNAME": registry.STAGING_HOST}):
+            for reason, attempts in (("molit_building_hub_upstream_http_503", 2),
+                                     ("molit_building_hub_quota_exceeded", 1),
+                                     ("molit_building_hub_access_denied", 1),
+                                     ("official_registry_ambiguous", 1)):
+                failed = {**remote, "registry_status": "unavailable", "registry_reason": reason}
+                with patch.object(registry, "_read_registry", AsyncMock(side_effect=[failed, remote])) as read:
+                    result = await registry.enrich_staging_registry(local, *POINT, SID)
+                self.assertEqual(read.await_count, attempts)
+                self.assertEqual(result["registry_status"] == "official_verified", attempts == 2)

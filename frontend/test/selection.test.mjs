@@ -87,3 +87,18 @@ test('자료 없음 응답에 들어 있는 기본값은 버리고 유효한 관
     assert.equal(displayWeather(report, place, now + 3600000).wind_speed, undefined)
     assert.equal(displayWeather(report, selectionAt(37.5, 127), now), null)
 })
+
+test('기상청 매분 관측표의 방위는 원문으로 사용하고 15분 뒤 표시를 중단한다', () => {
+    const place = selectionAt(37.5, 127)
+    const now = Date.now()
+    const report = { selection_id: place.selection_id, official_available: false,
+        weather: { visibility: 10, precipitation_prob: 0, gust_speed: 8 },
+        reference_observation: { source: 'kma_minute_table', observed_at_utc: new Date(now).toISOString(),
+            wind_speed_mps: 2.8, wind_direction_label: '서북서', station_name: '서울', distance_km: 1.2 } }
+    const shown = displayWeather(report, place, now)
+    assert.equal(shown.direction_label, '서북서')
+    assert.equal(shown.wind_speed, 2.8)
+    assert.equal(shown.visibility, undefined)
+    assert.equal(shown.gust_speed, undefined)
+    assert.equal(displayWeather(report, place, now + 900000).unavailable, true)
+})

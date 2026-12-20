@@ -124,7 +124,17 @@ async def enrich_staging_registry(local: dict, lat: float, lon: float, sid: Opti
             and _valid_footprint(local) and _point_in_polygon(lon, lat, local["geometry"])):
         return local
     try:
+        deadline = asyncio.get_running_loop().time() + 45
         remote = await asyncio.wait_for(_read_registry(lat, lon, sid), timeout=45)
+        if (_mapping(remote).get("selection_id") == sid
+                and remote.get("registry_status") == "unavailable"
+                and remote.get("registry_reason") in ("molit_building_hub_upstream_http_503",
+                                                       "molit_building_hub_timeout",
+                                                       "molit_building_hub_network_error")
+                and deadline - asyncio.get_running_loop().time() >= 3):
+            await asyncio.sleep(0.3)
+            remote = await asyncio.wait_for(_read_registry(lat, lon, sid),
+                                            timeout=min(8, deadline - asyncio.get_running_loop().time()))
         merged = merge_registry(local, remote, sid)
         if merged:
             return merged

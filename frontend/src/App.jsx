@@ -59,7 +59,8 @@ function formatSourceChain(sourceChain) {
 
 function WeatherPanel({ weather }) {
     const reference = weather?.reference === true
-    const source = reference ? '기상청 지상 관측 · 참고용' : weather?.source ? labelKo(weather.source) : null
+    const source = reference ? (weather.minute ? '기상청 매분 관측 · 참고용' : '기상청 지상 관측 · 참고용')
+        : weather?.source ? labelKo(weather.source) : null
     const readings = [
         ['풍속', weather?.wind_speed, ' m/s', 1],
         ['풍향', weather?.wind_direction, '°', 0],
@@ -87,7 +88,8 @@ function WeatherPanel({ weather }) {
                         {readings.map(([label, value, unit, digits]) => (
                             <div key={label} className="weather-item">
                                 <span className="label">{label}</span>
-                                <span className="value">{Number.isFinite(value) ? formatNumber(value, digits) + unit : '—'}</span>
+                                <span className="value">{label === '풍향' && weather.direction_label
+                                    ? weather.direction_label : Number.isFinite(value) ? formatNumber(value, digits) + unit : '—'}</span>
                             </div>
                         ))}
                     </div>
@@ -195,11 +197,11 @@ function App() {
                 setWeather(shown)
                 setApiHealth({ status: 'online', message: '서버 응답 확인' })
                 if (shown.reference) {
-                    const remaining = Date.parse(shown.observed) + 3600000 - Date.now()
+                    const remaining = Date.parse(shown.observed) + shown.maxAge - Date.now()
                     refresh = setTimeout(() => {
                         setWeather(null)
                         loadWeather()
-                    }, Math.max(0, remaining))
+                    }, Math.max(0, Math.min(remaining, shown.minute ? 180000 : 3600000)))
                 } else {
                     refresh = setTimeout(loadWeather, shown.unavailable ? 60000 : 5 * 60000)
                 }

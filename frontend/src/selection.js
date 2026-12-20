@@ -63,10 +63,15 @@ export function displayWeather(data, place, now = Date.now()) {
     const obs = data.reference_observation
     const age = now - Date.parse(obs?.observed_at_utc)
     const reason = data.reason || 'weather_unavailable'
-    if (!(age >= 0 && age < 3600000 && Number.isFinite(obs?.wind_speed_mps)
-        && Number.isFinite(obs.wind_direction_deg) && obs.distance_km >= 0 && obs.distance_km <= 50
+    const minute = obs?.source === 'kma_minute_table'
+    const maxAge = minute ? 900000 : 3600000
+    const directionValid = minute ? /^(?:[동서남북]{1,3}|정온)$/.test(obs.wind_direction_label)
+        : Number.isFinite(obs?.wind_direction_deg)
+    if (!(age >= 0 && age < maxAge && Number.isFinite(obs?.wind_speed_mps)
+        && directionValid && Number.isFinite(obs.distance_km) && obs.distance_km >= 0 && obs.distance_km <= 50
         && obs.station_name)) return { unavailable: true, reason }
     return {
+        minute, maxAge, direction_label: minute ? obs.wind_direction_label : null,
         reference: true, reason, station: obs.station_name, distance: obs.distance_km,
         observed: obs.observed_at_utc, wind_speed: obs.wind_speed_mps,
         wind_direction: obs.wind_direction_deg, visibility: obs.visibility_km, temperature: obs.temperature_c,

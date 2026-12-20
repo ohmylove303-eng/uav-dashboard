@@ -26,6 +26,32 @@ def report():
 
 
 class RenderWeatherTests(unittest.IsolatedAsyncioTestCase):
+    def test_kma_minute_reference_checks_station_time_units_and_header_layout(self):
+        from minute_reference import read_station
+        moment = datetime(2026, 12, 20, 6, 20, tzinfo=timezone.utc)
+        station = {"id": 108, "name": "서울"}
+        marker = '<small id="aws-data-tm">2026.12.20 15:15</small>'
+        header = ''.join('<th>' + col + '</th>' for col in (
+            "번호", "지점", "고도(m)", "일강수(mm)", "기온(℃)", "체감온도(℃)", "10분풍향",
+            '10분풍속<br><em data-role="aws-wind-unit">m/s</em>', "습도(%)", "위치"
+        ))
+        row = ('<tr><td>108</td><td><a data-aws-id="108">서울</a></td><td>86</td>'
+               '<!--<td>유</td>--><td>-</td><td>-0.3</td><td>0</td><td>서북서</td>'
+               '<td><span data-role="aws-wind-speed-value">2.7</span></td><td>38</td><td>서울</td></tr>')
+        sample = marker + '<div id="aws-data-holder"><table><thead><tr>' + header + '</tr></thead><tbody>' + row + '</tbody></table></div>'
+        obs = read_station(sample, station, 1.21, moment)
+        self.assertEqual(obs["wind_direction_label"], "서북서")
+        self.assertEqual(obs["wind_speed_mps"], 2.7)
+        self.assertEqual(obs["temperature_c"], -0.3)
+        self.assertIsNone(obs.get("visibility_km"))
+        self.assertNotIn("gust_speed", obs)
+        self.assertNotIn("precipitation_prob", obs)
+        for before, after in (("15:15", "15:21"), ("15:15", "15:00"), ("서북서", "x"),
+                              ("m/s", "km/h"), ('data-aws-id="108"', 'data-aws-id="109"'),
+                              ("기온(℃)", "다른항목"), ("서울", "인천"), ("2.7", "-1"), (row, row + row)):
+            self.assertIsNone(read_station(sample.replace(before, after), station, 1.21, moment), before)
+        self.assertIsNone(read_station(sample, station, 60, moment))
+
     async def test_retries_only_a_temporary_reference_failure(self):
         ok = httpx.Response(200, json=report())
         for first in (httpx.Response(503), httpx.ReadTimeout("timeout")):
