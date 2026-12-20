@@ -1,5 +1,7 @@
 import asyncio
 import copy
+import hashlib
+import json
 import os
 import unittest
 from unittest.mock import AsyncMock, patch
@@ -44,6 +46,54 @@ def fixture():
 
 
 class RenderRegistryTests(unittest.IsolatedAsyncioTestCase):
+    async def test_map_endpoints_bind_the_same_polygon_and_independent_registry_height(self):
+        local, remote = fixture()
+        data = registry.merge_registry(local, remote, SID)
+        data["selection_id"] = SID
+        data["building_selection"] = main._build_building_selection(SID, data).model_dump()
+        with patch.object(main, "_lookup_building_selection", AsyncMock(return_value=data)):
+            shape = await main.get_building_footprint(*POINT, SID)
+            height = await main.get_building_height(*POINT, SID)
+        geometry = shape["geometry_receipt"]
+        measured = height["receipt"]
+        self.assertEqual(geometry["kind"], "official_building_geometry")
+        self.assertEqual(measured["kind"], "official_building_height")
+        digest = hashlib.sha256(json.dumps(RING, separators=(",", ":")).encode()).hexdigest()
+        for receipt in (geometry, measured):
+            self.assertEqual(receipt["selection_id"], SID)
+            self.assertEqual(receipt["bd_mgt_sn"], NUMBER)
+            self.assertEqual(receipt["geometry_hash"], digest)
+        self.assertEqual(measured["height_m"], 42.5)
+        self.assertEqual(measured["record_id"], "12345")
+        self.assertEqual(measured["source"], "molit_building_hub")
+        self.assertNotIn("geometry_receipt", data)
+        self.assertNotIn("geometry_hash", main._build_official_building_height_evidence(data)["receipt"])
+
+    async def test_map_binding_rejects_mismatches_without_changing_height_contract(self):
+        local, remote = fixture()
+        data = registry.merge_registry(local, remote, SID)
+        data["selection_id"] = SID
+        data["building_selection"] = main._build_building_selection(SID, data).model_dump()
+        for path, value in (("stale_cache", True), ("geometry", RING[:-1]), ("source_origin", "osm"),
+                            ("building_selection.selection_id", "other"),
+                            ("building_selection.official_footprint_receipt.geometry", []),
+                            ("building_selection.official_registry_receipt.bd_mgt_sn", "wrong"),
+                            ("building_selection.field_sources.height_m.source", "official_floor_count_derived"),
+                            ("building_selection.fields.height_m", 7)):
+            invalid = copy.deepcopy(data)
+            target = invalid
+            *parts, key = path.split(".")
+            for part in parts:
+                target = target[part]
+            target[key] = value
+            with patch.object(main, "_lookup_building_selection", AsyncMock(return_value=invalid)):
+                height = await main.get_building_height(*POINT, SID)
+                self.assertNotIn("geometry_hash", height.get("receipt", {}), path)
+        with patch.object(main, "_lookup_building_selection", AsyncMock(return_value=data)):
+            for lat, lon, sid in ((38, 127, SID), (*POINT, None), (*POINT, "other")):
+                shape = await main.get_building_footprint(lat, lon, sid)
+                self.assertNotIn("geometry_receipt", shape)
+
     async def test_geometry_only_cache_does_not_publish_unverified_dimensions(self):
         local, remote = fixture()
         local["properties"].update(height_m=7, floors=6, far_percent=200, bcr_percent=50)

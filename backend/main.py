@@ -32,7 +32,7 @@ from evaluation_authority import (
 from urban_canyon import measure_facade_gap
 from surface_reference import fetch_surface_reference
 from minute_reference import fetch_minute_reference
-from render_registry import enrich_staging_registry
+from render_registry import enrich_staging_registry, map_geometry_receipt, map_height_receipt
 from vworld_status import is_vworld_key_expired, is_vworld_maintenance
 from official_building_registry import enrich_verified_footprint, service_key_configured as molit_building_hub_key_configured
 
@@ -4004,6 +4004,9 @@ try:
             payload = dict(official_height)
             if selection is not None:
                 payload["building_selection"] = selection
+                measured = map_height_receipt(footprint, lat, lon, selection_id)
+                if measured and official_height.get("height_estimated_from_official_floors") is False:
+                    payload["receipt"] = {**payload["receipt"], **measured}
             return _attach_api_contract(payload, selection_id)
         if selection_id is not None:
             return _attach_api_contract(
@@ -4033,6 +4036,9 @@ try:
     @app.get("/api/building-footprint")
     async def get_building_footprint(lat: float, lon: float, selection_id: Optional[SelectionId] = None):
         footprint = await _lookup_building_selection(lat, lon, selection_id)
+        geometry = map_geometry_receipt(footprint, lat, lon, selection_id)
+        if geometry:
+            footprint = {**footprint, "geometry_receipt": geometry}
         return _attach_api_contract(footprint, selection_id)
 
     @app.post("/api/building-footprint/cache")

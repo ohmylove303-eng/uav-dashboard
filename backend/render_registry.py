@@ -1,6 +1,8 @@
 """Read the existing Render registry only for a verified match on Korean staging."""
 
 import asyncio
+import hashlib
+import json
 import math
 import os
 import re
@@ -53,6 +55,58 @@ def _valid_value(key, value):
     if type(value) not in (float, int) or not 0 <= value <= 1e6 or not math.isfinite(value):
         return False
     return key != "height_m" or value > 0
+
+
+def map_geometry_receipt(data, lat, lon, sid):
+    """Bind the public map outline to the exact selected ring. This is not flight evidence."""
+    selection = _mapping(data.get("building_selection"))
+    polygon = _mapping(selection.get("official_footprint_receipt"))
+    ring = data.get("geometry")
+    management = selection.get("bd_mgt_sn")
+    if not (
+        sid and sid == data.get("selection_id") == selection.get("selection_id")
+        and _valid_footprint(data) and polygon.get("kind") == "verified_building_footprint"
+        and polygon.get("source_origin") == "vworld_wfs" and polygon.get("point_inside") is True
+        and polygon.get("geometry") == ring and ring[0] == ring[-1]
+        and isinstance(management, str) and re.fullmatch("[0-9]{25}", management)
+        and management == _mapping(data.get("properties")).get("bd_mgt_sn")
+    ):
+        return None
+    if not all(isinstance(p, list) and len(p) == 2
+               and all(type(v) in (int, float) and math.isfinite(v) for v in p)
+               and -180 <= p[0] <= 180 and -90 <= p[1] <= 90 for p in ring):
+        return None
+    if len({tuple(point) for point in ring}) < 3 or not _point_in_polygon(lon, lat, ring):
+        return None
+    return {
+        "kind": "official_building_geometry", "selection_id": sid, "bd_mgt_sn": management,
+        "source_origin": "vworld_wfs",
+        "geometry_hash": hashlib.sha256(json.dumps(ring, separators=(",", ":")).encode()).hexdigest(),
+    }
+
+
+def map_height_receipt(data, lat, lon, sid):
+    geometry = map_geometry_receipt(data, lat, lon, sid)
+    if not geometry:
+        return None
+    selection = data["building_selection"]
+    receipt = _mapping(selection.get("official_registry_receipt"))
+    height = _mapping(selection.get("fields")).get("height_m")
+    field = _mapping(selection.get("field_sources")).get("height_m")
+    if not (
+        selection.get("status") == data.get("registry_status") == "official_verified"
+        and not selection.get("reason") and not data.get("registry_reason")
+        and receipt == data.get("registry_receipt") and receipt.get("kind") == "molit_building_hub_title"
+        and receipt.get("bd_mgt_sn") == geometry["bd_mgt_sn"]
+        and isinstance(receipt.get("record_id"), str) and re.fullmatch("[0-9]{1,50}", receipt["record_id"])
+        and _valid_value("height_m", height) and height == data["properties"].get("buld_hg")
+        and field == _mapping(data.get("field_sources")).get("height_m")
+        and field == {"source": "molit_building_hub", "status": "official_verified",
+                      "property_key": "heit", "value": height}
+    ):
+        return None
+    return {**geometry, "kind": "official_building_height", "source": "molit_building_hub",
+            "height_m": height, "record_id": receipt["record_id"]}
 
 
 def merge_registry(local: dict, data: dict, sid: str) -> Optional[dict]:
