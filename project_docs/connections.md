@@ -1,0 +1,50 @@
+# 지도와 판정 서버의 연결
+
+[프로젝트 개요](../README.md) · [지도 요청 처리](../pages/adapter-contract.js) · [서버 판정](../backend/main.py) · [자동 검사](../.github/workflows/ci.yml)
+
+지도와 한국어 대시보드는 같은 FastAPI 서버를 사용합니다. 화살표는 코드에서 찾은 호출 방향입니다. 실제 외부 기관의 응답 여부는 배포 후 별도로 확인합니다.
+
+```mermaid
+flowchart LR
+    P[Cloudflare 지도] --> F[Pages Functions]
+    D[한국어 대시보드] --> API[Render FastAPI]
+    F --> API
+    API --> B[건물 선택]
+    B --> V[브이월드 건물 윤곽]
+    B --> M[건축물대장 표제부]
+    API --> W[건물 간 이격폭]
+    W --> V
+    W --> R[브이월드 도로 형상]
+    API --> K[기상청 지상 관측]
+    API --> E[지점 판정]
+    E --> B
+    E --> W
+    E --> K
+    E --> Q{같은 선택 지점의 근거 충족}
+    Q -->|예| G[GO · RESTRICT · NO_GO]
+    Q -->|아니요| H[HOLD]
+    API --> S[추정 높이 기반 경로 모의 분석]
+    S --> H
+```
+
+## 화면별 호출 위치
+
+| 기능 | 지도 | 대시보드 | 서버 처리 함수 |
+| --- | --- | --- | --- |
+| 건축물대장 높이 | [index.html 4530](../pages/index.html#L4530) · [index.html 8667](../pages/index.html#L8667) · [app-buildings.js 19](../pages/js/app-buildings.js#L19) | [App.jsx 216](../frontend/src/App.jsx#L216) | [`GET /api/building-height`](../backend/main.py#L4014) · `get_building_height` |
+| 건물 윤곽 | [index.html 8668](../pages/index.html#L8668) | — | [`GET /api/building-footprint`](../backend/main.py#L4055) · `get_building_footprint` |
+| 지상 관측 | [app-services.js 95](../pages/js/app-services.js#L95) | [App.jsx 193](../frontend/src/App.jsx#L193) | [`GET /api/weather`](../backend/main.py#L3292) · `get_weather_api` |
+| 도로 폭 | [index.html 8669](../pages/index.html#L8669) | — | [`GET /api/road-width`](../backend/main.py#L3245) · `get_road_width_api` |
+| 건물 간 이격폭 | [index.html 8670](../pages/index.html#L8670) | — | [`GET /api/canyon-width`](../backend/main.py#L3256) · `get_canyon_width_api` |
+| 지점 판정 | [index.html 7818](../pages/index.html#L7818) · [app-services.js 103](../pages/js/app-services.js#L103) | [App.jsx 246](../frontend/src/App.jsx#L246) | [`POST /api/evaluate`](../backend/main.py#L3347) · `evaluate_flight` |
+| 경로 모의 분석 | — | [CorridorSimulation.jsx 90](../frontend/src/components/CorridorSimulation.jsx#L90) | [`POST /api/corridor-analysis`](../backend/main.py#L3768) · `analyze_corridor` |
+
+## 구현과 검증
+
+- 도로 폭과 건물 사이의 이격폭을 구분합니다. 같은 건물과 맞은편 건물, 사이를 가로지르는 도로의 형상이 모두 확인돼야 이격폭을 씁니다.
+- [지도 판정](../pages/js/app-utils.js)은 서버의 `ready`, 선택 ID, 판정 ID, 개별 근거를 대조합니다. `RESTRICT`와 `NO_GO`도 판정 결과로 표시합니다. [경로 추천](../pages/js/app-corridor.js)은 모든 표본이 확인된 저위험 GO 경로에 한합니다.
+- [대시보드 경로](../frontend/src/status.js)는 추정 높이가 쓰이면 모의 결과를 분리하고 추천 고도와 우회 경로를 숨깁니다.
+- ASOS 시간자료에 돌풍이 누락되면 참고 관측만 표시합니다. 키와 개인 설정은 브라우저용 산출물에서 제외합니다. [기상청 시간자료 규격](https://apihub.kma.go.kr/apiList.do?apiSeq=2)
+- 지도 개발 서버는 `cd pages && npm ci && node server.mjs`로 실행합니다. 브라우저에서 `http://127.0.0.1:8000`을 엽니다. 같은 포트를 사용하는 로컬 백엔드가 있다면 `PORT=8001 node server.mjs`로 실행합니다.
+- 연결도는 `python3 scripts/map-routes.py`로 갱신합니다. 두 화면의 상대 경로 문자열과 FastAPI의 라우트 선언을 조사합니다. 동적 주소, 외부 Overpass, 비활성 WMS, 캐시 쓰기 차단 규칙은 표에서 제외합니다.
+- `python3 scripts/check-pages-contract.py`는 외부 응답을 고정해 실제 FastAPI 판정 응답을 지도 코드에 전달하고, 다른 판정 ID가 섞이면 보류하는지 검사합니다.
