@@ -1128,6 +1128,18 @@
         return features;
     };
 
+    function crossingMarkers(elements, lat, lon) {
+        return elements.filter(node => node?.type === 'node'
+            && ['traffic_signals', 'crossing'].includes(node.tags?.highway)
+            && Number.isFinite(node.lat) && Number.isFinite(node.lon)
+            && Math.abs(node.lat - lat) <= 0.005 && Math.abs(node.lon - lon) <= 0.005
+        ).map(node => ({
+            type: 'Feature',
+            geometry: { type: 'Point', coordinates: [node.lon, node.lat] },
+            properties: { type: node.tags.highway, color: node.tags.highway === 'traffic_signals' ? '#ef4444' : '#f97316' }
+        }));
+    }
+
     function stationWindRows(evaluation) {
         if (evaluation?.source !== 'backend' || !Array.isArray(evaluation.profile_layers)) return []
         return evaluation.profile_layers.filter(row => {
@@ -1356,7 +1368,8 @@
         medianOf,
         isHighConfidenceRenderSource,
         propagateContextBuildingHeights,
-        stationWindRows
+        stationWindRows,
+        crossingMarkers
     };
     window.formatNumber = formatNumber;
 })();

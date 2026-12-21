@@ -4043,6 +4043,7 @@
             isHighConfidenceRenderSource,
             propagateContextBuildingHeights,
             stationWindRows,
+            crossingMarkers,
             buildFallbackBuildingFeature: appUtilsBuildFallbackBuildingFeature,
             buildFallbackBuildingCollections: appUtilsBuildFallbackBuildingCollections
         } = appUtils;
@@ -5412,7 +5413,7 @@
 
 
         // Upgraded Corridor Map with High-Fidelity 3D & Dynamic Extrusion & Multi-Route Support
-        const CorridorMap3D = ({ pointA, pointB, waypoints = [], isAnimating, setIsAnimating, animationSpeed, viewMode, layerState, setMapState, vworldApiKey, followCamera = false, onMapClick, isFullScreen, analyzedBuilding, activeRoutes = [], selectedRouteIndex = 0, isVisible, corridorSettings = { altitude: 50, segmentCount: 5 }, buildingRenderMode = 'native' }) => {
+        const CorridorMap3D = ({ pointA, pointB, crossingFeatures, waypoints = [], isAnimating, setIsAnimating, animationSpeed, viewMode, layerState, setMapState, vworldApiKey, followCamera = false, onMapClick, isFullScreen, analyzedBuilding, activeRoutes = [], selectedRouteIndex = 0, isVisible, corridorSettings = { altitude: 50, segmentCount: 5 }, buildingRenderMode = 'native' }) => {
             const layerToggles = layerState.requested;
             const officialLayerSupport = layerState.officialSupport;
             const mapRootRef = useRef(null);
@@ -6523,68 +6524,12 @@
             }, [pointA, pointB, waypoints, activeRoutes, selectedRouteIndex, vworldStatus]);
 
             useEffect(() => {
-                if (!isVisible || !mapReadyGeneration || !map.current || nativeVWorld3D) return;
-                const c = map.current.getCenter();
-                fetchDangerZones(pointA?.lat ?? c.lat, pointA?.lon ?? c.lng);
-            }, [isVisible, mapReadyGeneration, nativeVWorld3D, pointA]);
-
-            // Function to fetch danger zones (intersections, traffic signals)
-            const fetchDangerZones = async (lat, lon) => {
-                const range = 0.005;
-                const query = `[out:json][timeout:15];(
-                    node["highway"="traffic_signals"](${lat - range},${lon - range},${lat + range},${lon + range});
-                    node["highway"="crossing"](${lat - range},${lon - range},${lat + range},${lon + range});
-                );out body;`;
-
-                const endpoints = getOverpassEndpoints([
-                    'https://overpass-api.de/api/interpreter',
-                    'https://overpass.private.coffee/api/interpreter',
-                    'https://maps.mail.ru/osm/tools/overpass/api/interpreter'
-                ]);
-
-                let data = null;
-                for (const endpoint of endpoints) {
-                    try {
-                        const controller = new AbortController();
-                        const timeoutId = setTimeout(() => controller.abort(), 8000);
-                        const response = await fetch(endpoint, {
-                            method: 'POST',
-                            body: 'data=' + encodeURIComponent(query),
-                            headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-                            signal: controller.signal
-                        });
-                        clearTimeout(timeoutId);
-                        if (response.ok) {
-                            data = await response.json();
-                            break;
-                        }
-                    } catch (e) {
-                        debugWarn('Danger zones fetch failed:', endpoint);
-                    }
-                }
-
-                if (!data || !data.elements) {
-                    setOverpassUnavailable();
-                    return;
-                }
-
-                const features = data.elements.filter(el => el.type === 'node').map(el => ({
-                    type: 'Feature',
-                    geometry: { type: 'Point', coordinates: [el.lon, el.lat] },
-                    properties: {
-                        type: el.tags?.highway || 'unknown',
-                        color: el.tags?.highway === 'traffic_signals' ? '#ef4444' : '#f97316'
-                    }
-                }));
-
-                if (map.current.getSource('danger-zones')) {
-                    map.current.getSource('danger-zones').setData({
-                        type: 'FeatureCollection',
-                        features
-                    });
-                    debugLog('Danger zones loaded:', features.length);
-                }
-            };
+                if (!mapReadyGeneration || !map.current) return;
+                map.current.getSource('danger-zones')?.setData({
+                    type: 'FeatureCollection',
+                    features: isVisible && !nativeVWorld3D && crossingFeatures ? crossingFeatures : []
+                });
+            }, [mapReadyGeneration, isVisible, nativeVWorld3D, crossingFeatures]);
 
             // Fetch no-fly zones from local JSON and render as polygons
             const fetchNoFlyZones = async () => {
@@ -7592,6 +7537,51 @@
                 lon: VISUALIZATION_HARNESS.baselineLocation.lon,
                 mgrs: null
             });
+            const [crossingRequest, setCrossingRequest] = useState(null);
+            const [crossingResult, setCrossingResult] = useState(null);
+            const crossingPoint = pointA && Number.isFinite(pointA.lat) && Number.isFinite(pointA.lon)
+                ? pointA.lat + ',' + pointA.lon : null;
+            const crossingActive = crossingRequest && crossingRequest.point === crossingPoint && activeTab !== 'flight';
+            const crossings = crossingActive && crossingResult?.request === crossingRequest ? crossingResult : null;
+            useEffect(() => {
+                if (!crossingActive) {
+                    setCrossingRequest(null);
+                    setCrossingResult(null);
+                    return;
+                }
+                const controller = new AbortController();
+                const { lat, lon } = crossingRequest;
+                const bbox = [lat - 0.005, lon - 0.005, lat + 0.005, lon + 0.005].join(',');
+                const query = '[out:json][timeout:10];node["highway"~"^(traffic_signals|crossing)$"](' + bbox + ');out body;';
+                const load = async () => {
+                    for (const endpoint of ['https://overpass-api.de/api/interpreter', 'https://overpass.private.coffee/api/interpreter']) {
+                        if (controller.signal.aborted) return;
+                        const attempt = new AbortController();
+                        const cancel = () => attempt.abort();
+                        const timer = setTimeout(cancel, 8000);
+                        controller.signal.addEventListener('abort', cancel);
+                        try {
+                            const response = await fetch(endpoint, {
+                                method: 'POST', body: new URLSearchParams({ data: query }), signal: attempt.signal
+                            });
+                            if (!response.ok) continue;
+                            const result = await response.json();
+                            if (result.remark || !Array.isArray(result.elements)) continue;
+                            const features = crossingMarkers(result.elements, lat, lon);
+                            if (!controller.signal.aborted) setCrossingResult({ request: crossingRequest, features });
+                            return;
+                        } catch (error) {
+                            if (controller.signal.aborted) return;
+                        } finally {
+                            clearTimeout(timer);
+                            controller.signal.removeEventListener('abort', cancel);
+                        }
+                    }
+                    if (!controller.signal.aborted) setCrossingResult({ request: crossingRequest, error: true });
+                };
+                load();
+                return () => controller.abort();
+            }, [crossingRequest, crossingActive]);
             const [pointB, setPointB] = useState(null);
             const [waypoints, setWaypoints] = useState([]); // Intermediate points
             const [selectingPoint, setSelectingPoint] = useState(null); // 'A', 'B', or index of waypoint
@@ -9040,6 +9030,19 @@
                                             if (pt) setPointA({ ...pt, mgrs: e.target.value });
                                         }}
                                     />
+                                    <button type="button" className="text-xs text-left text-cyan-300 underline py-1"
+                                        data-crossing-request disabled={!crossingPoint}
+                                        onClick={() => setCrossingRequest(crossingActive && !crossings?.error
+                                            ? null : { point: crossingPoint, lat: pointA.lat, lon: pointA.lon })}>
+                                        {!crossingActive ? '출발지 주변 신호등·횡단보도 조회 (OSM)'
+                                            : crossings?.error ? '조회 실패 · 다시 시도'
+                                            : !crossings ? '조회 중 · 취소' : '신호등·횡단보도 숨기기'}
+                                    </button>
+                                    {crossings && <div role="status" className="text-xs text-slate-300">
+                                        {crossings.error ? '외부 자료를 받지 못했습니다.' : crossings.features.length
+                                            ? 'OSM 참고 위치 ' + crossings.features.length + '곳 · 확대 시 표시'
+                                            : '표시할 OSM 자료가 없습니다.'}
+                                    </div>}
                                 </div>
 
                                 {/* Waypoints Container */}
@@ -9116,6 +9119,7 @@
                             style={{ height: isFullScreen ? 'calc(var(--app-vh, 1vh) * 100)' : (activeTab === 'simulator' ? 'calc(calc(var(--app-vh, 1vh) * 100) - 250px)' : '500px') }}>
 
                             <CorridorMap3D
+                                crossingFeatures={crossings?.features}
                                 pointA={pointA} pointB={pointB} waypoints={waypoints}
                                 isAnimating={isAnimating} setIsAnimating={setIsAnimating}
                                 animationSpeed={animationSpeed}
@@ -9170,7 +9174,7 @@
                                         <input type="range" min="10" max="80" step="5" value={animationSpeed} onChange={e => setAnimationSpeed(parseFloat(e.target.value))} style={{ width: '80px' }} />
                                         <span>🏁 {animationSpeed}km/h</span>
                                     </div>
-                                    <div className="corridor-overlay-legend">🔴 위험구역 | 🟠 교차로</div>
+                                    {crossings?.features?.length > 0 && <div className="corridor-overlay-legend">🔴 신호등 · 🟠 횡단보도</div>}
                                 </div>
                                 </>
                             ) : null}

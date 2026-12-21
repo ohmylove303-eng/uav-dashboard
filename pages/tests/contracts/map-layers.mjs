@@ -30,3 +30,13 @@ assert.equal(ids.size, 6);
 assert.equal(weatherGaps(['VS', 'GST_WS', 'VS', 'toString', 'unknown']), '시정·돌풍속');
 assert.equal(weatherGaps(null), '');
 console.log('Reference map layers and missing weather fields verified.');
+
+const crossing = { type: 'node', lat: 37.56, lon: 126.97, tags: { highway: 'crossing' } };
+const marks = context.window.AppUtils.crossingMarkers([
+  crossing, { ...crossing, tags: { highway: 'traffic_signals' } }, { ...crossing, lat: null },
+  { ...crossing, lat: 37.58 }, { ...crossing, type: 'way' }, { ...crossing, tags: { highway: 'bus_stop' } }
+], crossing.lat, crossing.lon);
+assert.equal(marks.length, 2);
+assert.deepEqual([...marks[0].geometry.coordinates], [crossing.lon, crossing.lat]);
+assert.equal(marks[0].properties.color, '#f97316');
+assert.equal(marks[1].properties.color, '#ef4444');
