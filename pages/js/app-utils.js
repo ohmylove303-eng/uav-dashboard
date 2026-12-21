@@ -1294,7 +1294,67 @@
         };
     };
 
+    // These layers are for map reading only. They never feed building or flight evidence.
+    const referenceLayers = () => {
+        const label = (id, sourceLayer, minzoom, layout, color, filter) => ({
+            id, type: 'symbol', source: 'reference-map', 'source-layer': sourceLayer, minzoom,
+            ...(filter ? { filter } : {}),
+            layout: {
+                visibility: 'none', 'text-font': ['Noto Sans Regular'],
+                'text-field': ['coalesce', ['get', 'name:ko'], ['get', 'name'], ''],
+                'text-size': 13, 'text-padding': 5, ...layout
+            },
+            paint: { 'text-color': color, 'text-halo-color': '#102030', 'text-halo-width': 1.6 }
+        });
+        const districtClasses = ['in', ['get', 'class'], ['literal', ['borough', 'suburb', 'quarter', 'neighbourhood']]];
+        return {
+            road_names: [
+                label('ref-road', 'transportation_name', 12, {
+                    'symbol-placement': 'line', 'symbol-spacing': 320, 'text-pitch-alignment': 'viewport'
+                }, '#fff5c2'),
+                label('ref-place', 'place', 6, { 'text-size': 15 }, '#ffffff', ['!', districtClasses])
+            ],
+            admin_zones: [
+                {
+                    id: 'ref-boundary', type: 'line', source: 'reference-map', 'source-layer': 'boundary',
+                    layout: { visibility: 'none' }, minzoom: 7,
+                    paint: { 'line-color': '#efc1ff', 'line-width': 2.5, 'line-dasharray': [3, 2] }
+                },
+                label('ref-district', 'place', 11, { 'text-size': 14 }, '#fadcff', districtClasses)
+            ],
+            trail_names: [{
+                id: 'ref-path', type: 'line', source: 'reference-map', 'source-layer': 'transportation',
+                filter: ['all', ['==', ['get', 'class'], 'path'],
+                    ['in', ['get', 'subclass'], ['literal', ['path', 'footway', 'steps']]]],
+                layout: { visibility: 'none' }, minzoom: 14,
+                paint: { 'line-color': '#9afac0', 'line-width': 1.7, 'line-opacity': 0.85, 'line-dasharray': [2, 2] }
+            }],
+            building_names: [{
+                id: 'ref-building', type: 'symbol', source: 'analyzed-building-target',
+                layout: {
+                    visibility: 'none', 'text-font': ['Noto Sans Regular'], 'text-size': 15,
+                    'text-field': ['get', 'registryName'], 'text-anchor': 'bottom', 'text-offset': [0, -2.5],
+                    'text-allow-overlap': true
+                },
+                paint: { 'text-color': '#b9f7ff', 'text-halo-color': '#062033', 'text-halo-width': 2 }
+            }]
+        };
+    };
+
+    const mapLayerSource = (key, view, status, native, verifiedName, tiles) => {
+        if (native) return 'native-shared';
+        if (view === '2d' && status === 'available') return 'available';
+        if (key === 'building_names') return verifiedName ? 'registry' : 'no-name';
+        return tiles;
+    };
+
+    const weatherGaps = (fields) => {
+        const names = { VS: '시정', GST_WS: '돌풍속', WS: '풍속', WD: '풍향', TA: '기온', HM: '상대습도' };
+        return Array.isArray(fields) ? [...new Set(fields)].filter(k => Object.hasOwn(names, k)).map(k => names[k]).join('·') : '';
+    };
+
     window.AppUtils = {
+        referenceLayers, mapLayerSource, weatherGaps,
         toFiniteNumber,
         roundToOne,
         formatNumber,

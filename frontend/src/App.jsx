@@ -59,7 +59,8 @@ function formatSourceChain(sourceChain) {
 
 function WeatherPanel({ weather }) {
     const reference = weather?.reference === true
-    const source = reference ? (weather.minute ? '기상청 매분 관측 · 참고용' : '기상청 지상 관측 · 참고용')
+    const source = reference ? (weather.minute ? '기상청 매분 관측 · 참고용'
+        : weather.asos ? '기상청 ASOS 시간 관측 · 참고용' : '기상청 지상 관측 · 참고용')
         : weather?.source ? labelKo(weather.source) : null
     const readings = [
         ['풍속', weather?.wind_speed, ' m/s', 1],
@@ -95,7 +96,8 @@ function WeatherPanel({ weather }) {
                     </div>
                     <div className="source-details">
                         {reference ? <p className="observation-warning">
-                            {reasonKo(weather.reason)}. 인근 관측소의 참고 자료이며 비행 판정에 사용하지 않습니다.
+                            {weather.gaps ? `판정에 필요한 ${weather.gaps} 관측값이 없습니다.` : reasonKo(weather.reason) + '.'}
+                            {' '}인근 관측소의 참고 자료이며 비행 판정에 사용하지 않습니다.
                         </p> : <>
                             <p><strong>자료 출처</strong> {formatSourceChain(weather.source_chain)}</p>
                             <p><strong>고도별 기상자료</strong> {labelKo(weather.profile_source)}</p>

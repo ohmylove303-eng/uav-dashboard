@@ -59,6 +59,7 @@ def render(rows):
 ```mermaid
 flowchart LR
     P[Cloudflare 지도] --> F[Pages Functions]
+    P -.->|표시 전용| O[OpenFreeMap 도로·지명·경계·보행로]
     D[한국어 대시보드] --> API[Render FastAPI]
     F --> API
     API --> B[건물 선택]
@@ -94,6 +95,7 @@ flowchart LR
     lines.append("""
 ## 구현과 검증
 
+- [지도 표시](../pages/js/app-utils.js)는 [OpenFreeMap](https://openfreemap.org/quick_start/)의 도로·지명·경계·보행로를 참고용으로 그립니다. OpenStreetMap 자료는 판정에 사용하지 않습니다. 대장을 대조한 선택 건물의 명칭과 높이는 별도로 표시합니다.
 - 도로 폭과 건물 사이의 이격폭을 구분합니다. 같은 건물과 맞은편 건물, 사이를 가로지르는 도로의 형상이 모두 확인돼야 이격폭을 씁니다.
 - [지도 판정](../pages/js/app-utils.js)은 서버의 `ready`, 선택 ID, 판정 ID, 개별 근거를 대조합니다. `RESTRICT`와 `NO_GO`도 판정 결과로 표시합니다. [경로 추천](../pages/js/app-corridor.js)은 모든 표본이 확인된 저위험 GO 경로에 한합니다.
 - [대시보드 경로](../frontend/src/status.js)는 추정 높이가 쓰이면 모의 결과를 분리하고 추천 고도와 우회 경로를 숨깁니다.

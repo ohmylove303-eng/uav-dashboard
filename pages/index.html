@@ -126,7 +126,7 @@
     <!-- OSM Data Converter (Fixed Version) -->
     <script src="https://unpkg.com/osmtogeojson@2.2.12/osmtogeojson.js" crossorigin></script>
     <script src="https://cdn.osmbuildings.org/4.1.1/OSMBuildings.js" crossorigin></script>
-    <script src="./js/app-utils.js?v=20260713-1"></script>
+    <script src="./js/app-utils.js?v=20261221-1"></script>
     <script src="./js/app-services.js?v=20260713-1"></script>
     <script src="./js/app-buildings.js?v=20260713-1"></script>
     <script src="./js/app-corridor.js?v=20260713-1"></script>
@@ -219,6 +219,12 @@
         }
 
         .uav-fullscreen-shell {
+            position: fixed !important;
+            inset: 0 !important;
+            margin: 0 !important;
+            border: 0 !important;
+            border-radius: 0 !important;
+            transition: none !important;
             width: 100vw !important;
             height: calc(var(--app-vh, 1vh) * 100) !important;
             min-height: calc(var(--app-vh, 1vh) * 100) !important;
@@ -229,34 +235,12 @@
             width: 100% !important;
             height: 100% !important;
             min-height: 100% !important;
-        }
-
-        .uav-fullscreen-shell .map-wrapper > div {
-            height: 100% !important;
-            min-height: 100% !important;
+            border: 0;
+            border-radius: 0;
         }
 
         .uav-fullscreen-shell .map-control-overlay {
             z-index: 1300 !important;
-        }
-
-        body.uav-fullscreen-active .map-wrapper,
-        body.uav-fullscreen-active .map-wrapper > div {
-            height: 100% !important;
-            min-height: 100% !important;
-        }
-
-        .space-y-4.fixed.inset-0 .map-wrapper,
-        .relative.rounded-xl.fixed.inset-0 .map-wrapper {
-            width: 100% !important;
-            height: 100% !important;
-            min-height: 100% !important;
-        }
-
-        .space-y-4.fixed.inset-0 .map-wrapper > div,
-        .relative.rounded-xl.fixed.inset-0 .map-wrapper > div {
-            height: 100% !important;
-            min-height: 100% !important;
         }
 
         .map-wrapper {
@@ -265,6 +249,16 @@
             border-radius: 0.75rem;
             overflow: hidden;
             border: 1px solid #334155;
+        }
+
+        #map .maplibregl-ctrl-top-left {
+            top: 50px;
+        }
+
+        @media (max-width: 1024px) {
+            #map .maplibregl-ctrl-bottom-right {
+                bottom: min(28vh, 220px);
+            }
         }
 
         .naver-chip {
@@ -377,6 +371,10 @@
             box-shadow: 0 14px 30px rgba(15, 23, 42, 0.18);
             backdrop-filter: blur(14px);
             pointer-events: auto;
+        }
+
+        .naver-drawer-toggle + .naver-drawer-toggle {
+            top: calc(64px + env(safe-area-inset-top));
         }
 
         .naver-drawer-toggle.active {
@@ -4000,199 +3998,6 @@
             };
         };
 
-        const pointInFeatureRing = (targetLon, targetLat, ring = []) => {
-            if (!Array.isArray(ring) || ring.length < 4) return false;
-            let inside = false;
-            let j = ring.length - 1;
-            for (let i = 0; i < ring.length; i++) {
-                const xi = Number(ring[i]?.[0]);
-                const yi = Number(ring[i]?.[1]);
-                const xj = Number(ring[j]?.[0]);
-                const yj = Number(ring[j]?.[1]);
-                if (![xi, yi, xj, yj].every(Number.isFinite)) {
-                    j = i;
-                    continue;
-                }
-                const intersects = ((yi > targetLat) !== (yj > targetLat))
-                    && (targetLon < ((xj - xi) * (targetLat - yi)) / ((yj - yi) || 1e-12) + xi);
-                if (intersects) inside = !inside;
-                j = i;
-            }
-            return inside;
-        };
-
-        const projectPointToMeters = (originLat, originLon, targetLat, targetLon) => ({
-            x: (targetLon - originLon) * 111320 * Math.cos((originLat * Math.PI) / 180),
-            y: (targetLat - originLat) * 110540
-        });
-
-        const pointToSegmentDistanceMeters = (point, start, end) => {
-            const dx = end.x - start.x;
-            const dy = end.y - start.y;
-            if (dx === 0 && dy === 0) return Math.hypot(point.x - start.x, point.y - start.y);
-            const t = Math.max(0, Math.min(1, (((point.x - start.x) * dx) + ((point.y - start.y) * dy)) / ((dx * dx) + (dy * dy))));
-            const projX = start.x + (dx * t);
-            const projY = start.y + (dy * t);
-            return Math.hypot(point.x - projX, point.y - projY);
-        };
-
-        const pointToFeatureRingDistanceMeters = (targetLon, targetLat, ring = []) => {
-            if (!Array.isArray(ring) || ring.length < 2) return Infinity;
-            const point = projectPointToMeters(targetLat, targetLon, targetLat, targetLon);
-            let minDistance = Infinity;
-            for (let i = 0; i < ring.length - 1; i++) {
-                const startLon = Number(ring[i]?.[0]);
-                const startLat = Number(ring[i]?.[1]);
-                const endLon = Number(ring[i + 1]?.[0]);
-                const endLat = Number(ring[i + 1]?.[1]);
-                if (![startLon, startLat, endLon, endLat].every(Number.isFinite)) continue;
-                const start = projectPointToMeters(targetLat, targetLon, startLat, startLon);
-                const end = projectPointToMeters(targetLat, targetLon, endLat, endLon);
-                minDistance = Math.min(minDistance, pointToSegmentDistanceMeters(point, start, end));
-            }
-            return minDistance;
-        };
-
-        const resolveRenderedBuildingClickInfo = ({ mapInstance, point, lat, lon }) => {
-            if (!mapInstance || !Number.isFinite(Number(lat)) || !Number.isFinite(Number(lon))) return null;
-
-            const annotateSource = (features, sourceId) => (Array.isArray(features) ? features : []).map((feature) => ({
-                ...feature,
-                __uavSourceId: sourceId || feature?.source || feature?.layer?.source || feature?.properties?.source || null
-            }));
-
-            const renderedFeatures = annotateSource(
-                queryRenderedFeaturesIfLayersExist(
-                    mapInstance,
-                    point,
-                    ['analyzed-building-footprint', '3d-buildings', '3d-context-buildings']
-                ),
-                null
-            );
-
-            const sourceFeatures = [
-                ...annotateSource(getGeoJsonSourceFeatures(mapInstance, 'analyzed-building-target'), 'analyzed-building-target'),
-                ...annotateSource(getGeoJsonSourceFeatures(mapInstance, 'osm-buildings'), 'osm-buildings'),
-                ...annotateSource(getGeoJsonSourceFeatures(mapInstance, 'enhanced-context-buildings'), 'enhanced-context-buildings')
-            ];
-
-            const pickBestCandidate = (features, sourceLabel) => {
-                const candidates = (Array.isArray(features) ? features : []).map((feature) => {
-                    const ring = getFeatureOuterRing(feature);
-                    if (!Array.isArray(ring) || ring.length < 4) return null;
-                    const inside = pointInFeatureRing(lon, lat, ring);
-                    const edgeDistanceM = inside ? 0 : pointToFeatureRingDistanceMeters(lon, lat, ring);
-                    if (!inside && edgeDistanceM > 18) return null;
-                    const centroid = getRingCentroid(ring);
-                    const props = feature?.properties || {};
-                    const sourceId = String(feature?.__uavSourceId || feature?.source || feature?.layer?.source || props.source || '');
-                    const sourcePriority = /analyzed-building-target/.test(sourceId)
-                        ? 0
-                        : (/osm-buildings/.test(sourceId) ? 1 : (/enhanced-context-buildings/.test(sourceId) ? 2 : 3));
-                    const buildingName = String(
-                        props.name
-                        || props['name:ko']
-                        || props.building_name
-                        || props.display_name
-                        || props.label
-                        || ''
-                    ).trim();
-                    return {
-                        feature,
-                        ring,
-                        inside,
-                        edgeDistanceM,
-                        dist: centroid ? haversineMeters(lat, lon, centroid.lat, centroid.lon) : Infinity,
-                        sourcePriority,
-                        hasName: !!buildingName,
-                        sourceLabel
-                    };
-                }).filter(Boolean);
-
-                return candidates.sort((a, b) => {
-                    if (a.inside !== b.inside) return a.inside ? -1 : 1;
-                    if (a.hasName !== b.hasName) return a.hasName ? -1 : 1;
-                    if (a.sourcePriority !== b.sourcePriority) return a.sourcePriority - b.sourcePriority;
-                    if (a.edgeDistanceM !== b.edgeDistanceM) return a.edgeDistanceM - b.edgeDistanceM;
-                    return a.dist - b.dist;
-                })[0] || null;
-            };
-
-            const best = pickBestCandidate(renderedFeatures, 'maplibre_rendered_building')
-                || pickBestCandidate(sourceFeatures, 'maplibre_source_building');
-            if (!best) return null;
-
-            const props = best.feature?.properties || {};
-            const buildingName = String(
-                props.name
-                || props['name:ko']
-                || props.building_name
-                || props.display_name
-                || props.label
-                || ''
-            ).trim() || null;
-            const estimatedHeight = toFiniteNumber(props.height ?? props.render_height);
-            const estimatedFloors = toFiniteNumber(props.estimated_floors ?? props.levels ?? props['building:levels']);
-            const confidence = toFiniteNumber(props.height_confidence ?? props.confidence)
-                ?? (best.sourceLabel === 'maplibre_rendered_building' ? 0.78 : 0.72);
-            const sourceChain = combineSourceChains(
-                best.sourceLabel,
-                best.feature?.__uavSourceId,
-                props.render_source,
-                props.source
-            );
-
-            return {
-                source: best.sourceLabel,
-                source_chain: sourceChain,
-                confidence,
-                selection_kind: 'building',
-                name: buildingName || '선택된 건물',
-                address: props.address || props.display_name || null,
-                geometry: best.ring,
-                building_name: buildingName,
-                building: {
-                    name: buildingName || '선택된 건물',
-                    building_name: buildingName,
-                    label: buildingName || '선택된 건물',
-                    levels: estimatedFloors,
-                    height: estimatedHeight,
-                    type: props.building || props.building_type || null,
-                    geometry: best.ring,
-                    render_source: props.render_source || props.source || null,
-                    confidence
-                }
-            };
-        };
-
-        const mergeBuildingClickWithSpotMetrics = (buildingClickInfo, spotMetrics) => {
-            const normalizedBuilding = normalizeClickFeatureInfo(buildingClickInfo) || buildingClickInfo;
-            const normalizedSpot = normalizeClickFeatureInfo(spotMetrics) || (spotMetrics && typeof spotMetrics === 'object' ? spotMetrics : null);
-            if (!normalizedSpot) return normalizedBuilding;
-
-            return {
-                ...normalizedSpot,
-                ...normalizedBuilding,
-                source: normalizedBuilding.source || normalizedSpot.source || 'maplibre_source_building',
-                source_chain: combineSourceChains(
-                    normalizedBuilding.source_chain,
-                    normalizedSpot.source_chain || normalizedSpot.source
-                ),
-                selection_kind: 'building',
-                name: normalizedBuilding.name || normalizedBuilding.building_name || normalizedSpot.building_name || normalizedSpot.name || '선택된 건물',
-                address: normalizedBuilding.address || normalizedSpot.address || null,
-                geometry: normalizedBuilding.geometry || normalizedSpot.geometry || null,
-                building_name: normalizedBuilding.building_name || normalizedSpot.building_name || null,
-                building: {
-                    ...((normalizedSpot && normalizedSpot.building) || {}),
-                    ...((normalizedBuilding && normalizedBuilding.building) || {})
-                },
-                road: normalizedSpot.road || normalizedBuilding.road || null,
-                road_name: normalizedSpot.road_name || normalizedBuilding.road_name || null,
-                landuse: normalizedBuilding.landuse || null
-            };
-        };
-
         const BUILDING_HEIGHT_LOOKUP_CACHE = new Map();
         const DEFAULT_OPERATION_POINT = {
             name: '계양산',
@@ -4229,7 +4034,6 @@
             evaluatedMeasurements,
             selectedBuilding,
             haversineMeters,
-            getFeatureOuterRing,
             getRingCentroid,
             estimateRingAreaSqm,
             inferBuildingLevels,
@@ -4413,10 +4217,6 @@
             evaluateFlightLocally
         } = window.AppServices.create();
         const {
-            fetchEstimatedBuildingData,
-            persistFootprintCacheBestEffort,
-            persistContextFootprintsBestEffort,
-            enrichBuildingFeatureCollection,
             getGeometryCenter
         } = window.AppBuildings.create({
             buildingHeightLookupCache: BUILDING_HEIGHT_LOOKUP_CACHE,
@@ -4479,77 +4279,6 @@
             };
         };
 
-            const resolveFallbackBuildingCollections = async ({ lat, lon, focusBuilding = null }) => {
-                if (!focusBuilding) {
-                    return {
-                        enrichedGeojson: { type: 'FeatureCollection', features: [] },
-                        contextGeojson: { type: 'FeatureCollection', features: [] }
-                    };
-                }
-
-                const focusHasOfficialGeometry = Array.isArray(focusBuilding?.geometry)
-                    && focusBuilding.geometry.length >= 4
-                    && focusBuilding.official_geometry_receipt === true
-                    && focusBuilding.official_footprint_available === true
-                    && focusBuilding.render_policy === 'official_footprint';
-                const allowSyntheticGeometry = window.__UAV_ALLOW_DEBUG_SYNTHETIC_GEOMETRY__ === true
-                    && (!!focusBuilding?.allow_synthetic_geometry || focusBuilding?.render_policy === 'debug_synthetic');
-                if (!allowSyntheticGeometry) {
-                    return {
-                        enrichedGeojson: { type: 'FeatureCollection', features: [] },
-                        contextGeojson: { type: 'FeatureCollection', features: [] }
-                    };
-                }
-                if (focusBuilding && !focusHasOfficialGeometry) {
-                    return {
-                        enrichedGeojson: { type: 'FeatureCollection', features: [] },
-                        contextGeojson: { type: 'FeatureCollection', features: [] }
-                    };
-                }
-
-                const focusCenter = Array.isArray(focusBuilding?.geometry) && focusBuilding.geometry.length >= 4
-                    ? getGeometryCenter(focusBuilding.geometry) || [lon, lat]
-                    : [lon, lat];
-
-            let estimated = null;
-            const hasLocalEstimate = Number.isFinite(Number(focusBuilding?.estimated_height_m ?? focusBuilding?.height))
-                || Number.isFinite(Number(focusBuilding?.estimated_floors))
-                || !!focusBuilding?.zoning_type;
-
-            if (hasLocalEstimate) {
-                estimated = {
-                    estimated_height_m: focusBuilding?.estimated_height_m ?? focusBuilding?.height ?? null,
-                    estimated_floors: focusBuilding?.estimated_floors ?? null,
-                    zoning_type: focusBuilding?.zoning_type ?? null,
-                    method: focusBuilding?.source || focusBuilding?.render_source || 'coordinate_based',
-                    source: focusBuilding?.source || focusBuilding?.render_source || 'coordinate_based',
-                    confidence: focusBuilding?.confidence ?? null
-                };
-            } else {
-                try {
-                    estimated = await fetchJsonWithApiFallback(`/api/building-height?lat=${focusCenter[1]}&lon=${focusCenter[0]}`, { cache: 'no-store' });
-                } catch (error) {
-                    console.warn('fallback building estimate lookup failed:', error);
-                }
-            }
-
-            const fallbackSource = estimated?.method || estimated?.source || focusBuilding?.source || 'coordinate_based';
-                return buildFallbackBuildingCollections(focusCenter[1], focusCenter[0], {
-                    ring: Array.isArray(focusBuilding?.geometry) && focusBuilding.geometry.length >= 4 ? focusBuilding.geometry : null,
-                    height: estimated?.estimated_height_m ?? focusBuilding?.height ?? focusBuilding?.estimated_height_m,
-                    estimated_floors: estimated?.estimated_floors ?? focusBuilding?.estimated_floors,
-                    zoning_type: estimated?.zoning_type ?? focusBuilding?.zoning_type,
-                    name: focusBuilding?.name || estimated?.name || '추정 건물',
-                    source: fallbackSource,
-                    render_source: fallbackSource,
-                    confidence: estimated?.confidence ?? focusBuilding?.confidence,
-                    footprintScale: Array.isArray(focusBuilding?.geometry) && focusBuilding.geometry.length >= 4 ? 1 : 1.35,
-                    footprintAspect: 1.12,
-                    contextFootprintScale: 1.55,
-                    contextFootprintAspect: 1.14
-                });
-            };
-
         const parseCoordinateInput = (value) => {
             const raw = String(value || '').trim();
             if (!raw) return null;
@@ -4563,8 +4292,56 @@
             return null;
         };
 
-        // Futuristic 3D Map Component for Flight Assessment
-        const MapComponent = ({ lat, lon, onLocationSelect, viewMode, layerState, vworldApiKey, isFullScreen, analyzedBuilding, isVisible, buildingRenderMode = 'native' }) => {
+        const referenceGroups = appUtils.referenceLayers();
+        const registryName = (building) => getOfficialBuilding3DReceiptState(building).height_confirmed
+            && typeof building?.display_name === 'string' ? building.display_name.trim() : '';
+
+        // Load reference tiles after base-map startup so a provider outage cannot block selection.
+        const useReferenceMap = (map, generation, visible, native, view, layerState, building, setMapState, mapError) => {
+            const [tiles, setTiles] = useState('checking');
+            useEffect(() => {
+                const m = map.current;
+                if (!m || !generation || !visible || native) return;
+                const loaded = e => {
+                    if (e.sourceId === 'reference-map' && e.sourceDataType === 'content') setTiles('osm');
+                };
+                const failed = e => {
+                    if (e.sourceId === 'reference-map') setTiles('tile-error');
+                };
+                m.on('sourcedata', loaded);
+                m.on('error', failed);
+                if (!m.getSource('reference-map')) {
+                    m.addSource('reference-map', { type: 'vector', url: 'https://tiles.openfreemap.org/planet' });
+                    for (const group of Object.values(referenceGroups)) {
+                        for (const layer of group) m.addLayer(layer);
+                    }
+                }
+                return () => {
+                    m.off('sourcedata', loaded);
+                    m.off('error', failed);
+                };
+            }, [map, generation, visible, native]);
+
+            useEffect(() => {
+                if (!visible) return;
+                setMapState({ native, tiles: mapError ? 'tile-error' : tiles });
+            }, [native, visible, tiles, setMapState, mapError]);
+
+            useEffect(() => {
+                const m = map.current;
+                if (!m || !generation) return;
+                for (const [key, group] of Object.entries(referenceGroups)) {
+                    const source = appUtils.mapLayerSource(key, view, layerState.officialSupport[key], native, registryName(building), tiles);
+                    const enabled = visible && layerState.requested[key] && !['available', 'native-shared', 'no-name'].includes(source);
+                    for (const layer of group) {
+                        setLayerVisibilityIfExists(m, layer.id, enabled ? 'visible' : 'none');
+                    }
+                }
+            }, [map, generation, native, visible, view, layerState, building, tiles]);
+        };
+
+        // Flight assessment map
+        const MapComponent = ({ lat, lon, onLocationSelect, viewMode, layerState, setMapState, vworldApiKey, isFullScreen, analyzedBuilding, isVisible, buildingRenderMode = 'native' }) => {
             const layerToggles = layerState.requested;
             const officialLayerSupport = layerState.officialSupport;
             const mapRootRef = useRef(null);
@@ -4575,7 +4352,6 @@
             const mapLoadedRef = useRef(false);
             const [mapReadyGeneration, setMapReadyGeneration] = useState(0);
             const markerRef = useRef(null);
-            const contextFeaturesRef = useRef([]);
             const noFlyVisibleRef = useRef(false);
             const noFlyFeaturesRef = useRef([]);
             const transportFeaturesRef = useRef({ subway: [], bus: [] });
@@ -4672,12 +4448,8 @@
                 }).addTo(fallbackMap);
 
                 leafletMarkerRef.current = window.L.marker([lat, lon]).addTo(fallbackMap);
-                fallbackMap.on('click', async (event) => {
-                    const featureInfo = await geoService.getSpotMetrics(event.latlng.lat, event.latlng.lng);
-                    onLocationSelect(event.latlng.lat, event.latlng.lng, {
-                        source: 'overpass_spot_metrics',
-                        featureInfo
-                    });
+                fallbackMap.on('click', ({ latlng }) => {
+                    onLocationSelectRef.current?.(latlng.lat, latlng.lng, { source: 'map_click' });
                 });
 
                 leafletMapRef.current = fallbackMap;
@@ -4699,10 +4471,7 @@
                                 source: 'vworld_feature_info',
                                 featureInfo
                             }
-                            : {
-                                source: 'overpass_spot_metrics',
-                                featureInfo: await geoService.getSpotMetrics(clickLat, clickLon)
-                            };
+                            : { source: 'map_click' };
                         if (onLocationSelectRef.current) {
                             onLocationSelectRef.current(clickLat, clickLon, info);
                         }
@@ -4777,10 +4546,7 @@
                                 source: 'vworld_feature_info',
                                 featureInfo
                             }
-                            : {
-                                source: 'overpass_spot_metrics',
-                                featureInfo: await geoService.getSpotMetrics(clickLat, clickLon)
-                            };
+                            : { source: 'map_click' };
                         if (onLocationSelectRef.current) {
                             onLocationSelectRef.current(clickLat, clickLon, info);
                         }
@@ -4873,9 +4639,12 @@
 
 
 
+            const previousView = useRef(null);
             // Effect to handle View Mode and Layer Toggles
             useEffect(() => {
                 if (!map.current || !mapLoadedRef.current) return;
+                const modeChanged = previousView.current !== viewMode;
+                previousView.current = viewMode;
 
                 // 1. View Mode (2D vs 3D)
                 if (viewMode === '2d') {
@@ -4891,7 +4660,7 @@
                     ['analyzed-building-3d', 'analyzed-building-roof', 'analyzed-building-glow'].forEach((layerId) => {
                         setLayerVisibilityIfExists(map.current, layerId, 'none');
                     });
-                    map.current.easeTo({ pitch: 0, zoom: 16 });
+                    if (modeChanged) map.current.easeTo({ pitch: 0, zoom: 16 });
                 } else if (nativeVWorld3D) {
                     // Native VWorld 3D: hide MapLibre base layers and let VWorld handle the info overlay.
                     map.current.setLayoutProperty('vworld-base-layer', 'visibility', 'none');
@@ -4902,11 +4671,7 @@
                     if (map.current.getLayer('3d-context-buildings')) map.current.setLayoutProperty('3d-context-buildings', 'visibility', 'none');
                     if (map.current.getLayer('3d-context-caps')) map.current.setLayoutProperty('3d-context-caps', 'visibility', 'none');
                     if (map.current.getLayer('3d-context-outline')) map.current.setLayoutProperty('3d-context-outline', 'visibility', 'none');
-                    if (map.current.getLayer('analyzed-building-footprint')) map.current.setLayoutProperty('analyzed-building-footprint', 'visibility', 'none');
-                    if (map.current.getLayer('analyzed-building-3d')) map.current.setLayoutProperty('analyzed-building-3d', 'visibility', 'none');
-                    if (map.current.getLayer('analyzed-building-roof')) map.current.setLayoutProperty('analyzed-building-roof', 'visibility', 'none');
-                    if (map.current.getLayer('analyzed-building-glow')) map.current.setLayoutProperty('analyzed-building-glow', 'visibility', 'none');
-                    map.current.easeTo({ pitch: 60, bearing: 0 });
+                    if (modeChanged) map.current.easeTo({ pitch: 60, bearing: 0 });
                 } else if (buildingRenderMode === 'native') {
                     // Keep one truthful MapLibre raster owner while native readiness is pending or unavailable.
                     map.current.setLayoutProperty('vworld-base-layer', 'visibility', 'none');
@@ -4917,11 +4682,7 @@
                     if (map.current.getLayer('3d-context-buildings')) map.current.setLayoutProperty('3d-context-buildings', 'visibility', 'none');
                     if (map.current.getLayer('3d-context-caps')) map.current.setLayoutProperty('3d-context-caps', 'visibility', 'none');
                     if (map.current.getLayer('3d-context-outline')) map.current.setLayoutProperty('3d-context-outline', 'visibility', 'none');
-                    if (map.current.getLayer('analyzed-building-footprint')) map.current.setLayoutProperty('analyzed-building-footprint', 'visibility', 'none');
-                    if (map.current.getLayer('analyzed-building-3d')) map.current.setLayoutProperty('analyzed-building-3d', 'visibility', 'none');
-                    if (map.current.getLayer('analyzed-building-roof')) map.current.setLayoutProperty('analyzed-building-roof', 'visibility', 'none');
-                    if (map.current.getLayer('analyzed-building-glow')) map.current.setLayoutProperty('analyzed-building-glow', 'visibility', 'none');
-                    map.current.easeTo({ pitch: 60, bearing: 0 });
+                    if (modeChanged) map.current.easeTo({ pitch: 60, bearing: 0 });
                 } else {
                     // 3D Mode: Satellite + Cyberpunk (or just Satellite?)
                     // User asked for "3D Map View". My plan said "Satellite".
@@ -4941,7 +4702,7 @@
                     if (map.current.getLayer('3d-context-buildings')) map.current.setLayoutProperty('3d-context-buildings', 'visibility', 'none');
                     if (map.current.getLayer('3d-context-caps')) map.current.setLayoutProperty('3d-context-caps', 'visibility', 'none');
                     if (map.current.getLayer('3d-context-outline')) map.current.setLayoutProperty('3d-context-outline', 'visibility', 'none');
-                    map.current.easeTo({ pitch: 60 });
+                    if (modeChanged) map.current.easeTo({ pitch: 60 });
                 }
 
                 // 2. Layers
@@ -5026,6 +4787,7 @@
             }, [
                 viewMode,
                 layerToggles,
+                officialLayerSupport,
                 buildingRenderMode,
                 vworldStatus,
                 nativeVWorldReady,
@@ -5132,7 +4894,8 @@
                             coordinates: [analyzedBuilding.geometry]
                         },
                         properties: {
-                            height: hasVerifiedSelectedHeight ? selectedVerifiedHeight : 0
+                            height: hasVerifiedSelectedHeight ? selectedVerifiedHeight : 0,
+                            registryName: registryName(analyzedBuilding)
                         }
                     };
                     map.current.getSource(sourceId).setData({ type: 'FeatureCollection', features: [polygonFeature] });
@@ -5155,6 +4918,8 @@
                 setLayerVisibilityIfExists(map.current, 'analyzed-building-glow', 'none');
                 publishTargetBuildingRenderState('flight', map.current);
             }, [analyzedBuilding, viewMode, nativeVWorld3D, shouldHideMapLibreOverlay, officialFallback3D, mapReadyGeneration]);
+
+            useReferenceMap(map, mapReadyGeneration, isVisible, nativeVWorld3D, viewMode, layerState, analyzedBuilding, setMapState, mapError);
 
             // Toggle no-fly zones visibility
             const toggleNoFlyZones = () => {
@@ -5193,7 +4958,7 @@
                         container: mapContainer.current,
                         style: {
                             version: 8,
-                            glyphs: 'https://demotiles.maplibre.org/font/{fontstack}/{range}.pbf',
+                            glyphs: 'https://tiles.openfreemap.org/fonts/{fontstack}/{range}.pbf',
                             sources: {
                                 // Dark base layer
                                 'dark-base': {
@@ -5468,39 +5233,12 @@
                         .addTo(map.current);
                     setMarkerVisibility(markerRef.current, !shouldHideMapLibreOverlay);
 
-                    fetchBuildings(lat, lon);
                     fetchNoFlyZones();
                 };
 
-                // Click handler: prefer a building hit from the loaded footprint layers, then merge road metrics.
-                map.current.on('click', async (e) => {
-                    const buildingClickInfo = resolveRenderedBuildingClickInfo({
-                        mapInstance: map.current,
-                        point: e.point,
-                        lat: e.lngLat.lat,
-                        lon: e.lngLat.lng
-                    });
-
-                    if (buildingClickInfo) {
-                        let featureInfo = null;
-                        try {
-                            featureInfo = await geoService.getSpotMetrics(e.lngLat.lat, e.lngLat.lng);
-                        } catch (error) {
-                            debugWarn('[map] building click spot metrics fallback failed', error);
-                        }
-                        onLocationSelect(
-                            e.lngLat.lat,
-                            e.lngLat.lng,
-                            mergeBuildingClickWithSpotMetrics(buildingClickInfo, featureInfo)
-                        );
-                        return;
-                    }
-
-                    const featureInfo = await geoService.getSpotMetrics(e.lngLat.lat, e.lngLat.lng);
-                    onLocationSelect(e.lngLat.lat, e.lngLat.lng, {
-                        source: 'overpass_spot_metrics',
-                        featureInfo
-                    });
+                // A click selects this coordinate. Never snap it to a nearby polygon or wait on Overpass.
+                map.current.on('click', ({ lngLat }) => {
+                    onLocationSelectRef.current?.(lngLat.lat, lngLat.lng, { source: 'map_click' });
                 });
                 map.current.on('mousemove', (e) => {
                     const features = queryRenderedFeaturesIfLayersExist(
@@ -5524,128 +5262,6 @@
                 };
 
             }, []);
-
-            // Fetch real building data from Overpass API
-            const fetchBuildings = async (lat, lon, focusBuilding = null) => {
-                const range = 0.004;
-                const query = `[out:json][timeout:15];(way["building"](${lat - range},${lon - range},${lat + range},${lon + range}););out body;>;out skel qt;`;
-
-                const endpoints = getOverpassEndpoints([
-                    'https://overpass-api.de/api/interpreter',
-                    'https://overpass.private.coffee/api/interpreter',
-                    'https://maps.mail.ru/osm/tools/overpass/api/interpreter'
-                ]);
-
-                const fallbackSeedCenter = Array.isArray(focusBuilding?.geometry) && focusBuilding.geometry.length >= 4
-                    ? getGeometryCenter(focusBuilding.geometry) || [lon, lat]
-                    : [lon, lat];
-                const fallbackSeedPromise = resolveFallbackBuildingCollections({
-                    lat: fallbackSeedCenter[1],
-                    lon: fallbackSeedCenter[0],
-                    focusBuilding
-                }).catch(() => null);
-                let fallbackSeedCancelled = false;
-                const fallbackSeedTimer = window.setTimeout(async () => {
-                    if (fallbackSeedCancelled || !map.current || getGeoJsonSourceFeatureCount(map.current, 'osm-buildings') > 0) return;
-                    const seedCollections = await fallbackSeedPromise;
-                    if (fallbackSeedCancelled || !seedCollections || !map.current || !map.current.getSource('osm-buildings')) return;
-
-                    map.current.getSource('osm-buildings').setData(seedCollections.enrichedGeojson);
-                    if (map.current.getSource('enhanced-context-buildings')) {
-                        map.current.getSource('enhanced-context-buildings').setData(seedCollections.contextGeojson);
-                    }
-
-                    contextFeaturesRef.current = seedCollections.contextGeojson.features || [];
-                }, 650);
-
-                let data = null;
-                for (const endpoint of endpoints) {
-                    try {
-                        const controller = new AbortController();
-                        const timeoutId = setTimeout(() => controller.abort(), 10000);
-                        const response = await fetch(endpoint, {
-                            method: 'POST',
-                            body: 'data=' + encodeURIComponent(query),
-                            headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-                            signal: controller.signal
-                        });
-                        clearTimeout(timeoutId);
-                        if (response.ok) {
-                            data = await response.json();
-                            break;
-                        }
-                    } catch (e) { debugWarn('Overpass endpoint failed:', endpoint); }
-                }
-
-                let geojson = { type: 'FeatureCollection', features: [] };
-                try {
-                    if (data && typeof osmtogeojson === 'function') {
-                        geojson = osmtogeojson(data);
-                    } else if (!data) {
-                        setOverpassUnavailable();
-                        debugWarn('All Overpass endpoints failed; using fallback building footprint.');
-                    } else {
-                        console.error('osmtogeojson library not loaded');
-                    }
-                } catch (e) {
-                    console.error('osmtogeojson conversion failed:', e);
-                }
-                const focusCenter = focusBuilding?.geometry ? getGeometryCenter(focusBuilding.geometry) : null;
-                let { enrichedGeojson, contextGeojson } = await enrichBuildingFeatureCollection(geojson, {
-                    focusLat: focusCenter ? focusCenter[1] : lat,
-                    focusLon: focusCenter ? focusCenter[0] : lon,
-                    contextRadiusM: focusBuilding ? 260 : 180,
-                    maxLookups: focusBuilding ? 14 : 8
-                });
-
-                if (!Array.isArray(enrichedGeojson?.features) || enrichedGeojson.features.length === 0) {
-                    const fallbackCollections = await resolveFallbackBuildingCollections({
-                        lat: focusCenter ? focusCenter[1] : lat,
-                        lon: focusCenter ? focusCenter[0] : lon,
-                        focusBuilding
-                    });
-                    enrichedGeojson = fallbackCollections.enrichedGeojson;
-                    contextGeojson = fallbackCollections.contextGeojson;
-                }
-
-                contextFeaturesRef.current = contextGeojson.features || [];
-
-                if (map.current && map.current.getSource('osm-buildings')) {
-                    map.current.getSource('osm-buildings').setData(enrichedGeojson);
-                }
-                if (map.current && map.current.getSource('enhanced-context-buildings')) {
-                    map.current.getSource('enhanced-context-buildings').setData(contextGeojson);
-                }
-
-                fallbackSeedCancelled = true;
-                if (fallbackSeedTimer) window.clearTimeout(fallbackSeedTimer);
-
-                persistContextFootprintsBestEffort(contextGeojson.features || []);
-            };
-
-            useEffect(() => {
-                if (!isVisible || viewMode === '2d' || !map.current) return;
-                if (!map.current.getSource('osm-buildings')) return;
-                if (getGeoJsonSourceFeatureCount(map.current, 'osm-buildings') > 0) return;
-
-                const timer = window.setTimeout(() => {
-                    if (!map.current || !map.current.getSource('osm-buildings')) return;
-                    const seedCenter = analyzedBuilding?.geometry
-                        ? getGeometryCenter(analyzedBuilding.geometry) || [lon, lat]
-                        : [lon, lat];
-                    if (!seedCenter) return;
-                    fetchBuildings(seedCenter[1], seedCenter[0], analyzedBuilding || null);
-                }, 450);
-
-                return () => window.clearTimeout(timer);
-            }, [isVisible, viewMode, lat, lon, analyzedBuilding, nativeVWorldReady]);
-
-            useEffect(() => {
-                if (!map.current || !mapLoadedRef.current || !analyzedBuilding) return;
-                const center = analyzedBuilding.geometry ? getGeometryCenter(analyzedBuilding.geometry) : [lon, lat];
-                if (!center) return;
-                fetchBuildings(center[1], center[0], analyzedBuilding);
-            }, [analyzedBuilding]);
 
             useEffect(() => {
                 if (!nativeVWorldReady || !vworldManagerRef.current) return;
@@ -5721,7 +5337,6 @@
                     markerRef.current.setLngLat([lon, lat]);
                 }
 
-                fetchBuildings(lat, lon);
             }, [lat, lon, viewMode]);
 
             return (
@@ -5798,7 +5413,7 @@
 
 
         // Upgraded Corridor Map with High-Fidelity 3D & Dynamic Extrusion & Multi-Route Support
-        const CorridorMap3D = ({ pointA, pointB, waypoints = [], isAnimating, setIsAnimating, animationSpeed, viewMode, layerState, vworldApiKey, followCamera = false, onMapClick, isFullScreen, analyzedBuilding, activeRoutes = [], selectedRouteIndex = 0, isVisible, corridorSettings = { altitude: 50, segmentCount: 5 }, buildingRenderMode = 'native' }) => {
+        const CorridorMap3D = ({ pointA, pointB, waypoints = [], isAnimating, setIsAnimating, animationSpeed, viewMode, layerState, setMapState, vworldApiKey, followCamera = false, onMapClick, isFullScreen, analyzedBuilding, activeRoutes = [], selectedRouteIndex = 0, isVisible, corridorSettings = { altitude: 50, segmentCount: 5 }, buildingRenderMode = 'native' }) => {
             const layerToggles = layerState.requested;
             const officialLayerSupport = layerState.officialSupport;
             const mapRootRef = useRef(null);
@@ -5809,7 +5424,6 @@
             const mapLoadedRef = useRef(false);
             const [mapReadyGeneration, setMapReadyGeneration] = useState(0);
             const droneMarkerRef = useRef(null);
-            const contextFeaturesRef = useRef([]);
             const animationRef = useRef(null);
             const progressRef = useRef(0);
             const noFlyFeaturesRef = useRef([]);
@@ -6230,7 +5844,8 @@
                             coordinates: [analyzedBuilding.geometry]
                         },
                         properties: {
-                            height: hasVerifiedSelectedHeight ? selectedVerifiedHeight : 0
+                            height: hasVerifiedSelectedHeight ? selectedVerifiedHeight : 0,
+                            registryName: registryName(analyzedBuilding)
                         }
                     };
                     map.current.getSource(sourceId).setData({ type: 'FeatureCollection', features: [polygonFeature] });
@@ -6240,11 +5855,6 @@
                         const center = getGeometryCenter(analyzedBuilding.geometry) || analyzedBuilding.geometry[0];
                         const bounds = new maplibregl.LngLatBounds();
                         analyzedBuilding.geometry.forEach(coord => bounds.extend(coord));
-                        (contextFeaturesRef.current || []).slice(0, 8).forEach(feature => {
-                            const ring = getFeatureOuterRing(feature);
-                            (ring || []).forEach(coord => bounds.extend(coord));
-                        });
-
                         map.current.fitBounds(bounds, {
                             padding: { top: 90, right: 140, bottom: 90, left: 90 },
                             maxZoom: 17.6,
@@ -6274,6 +5884,8 @@
                 setLayerVisibilityIfExists(map.current, 'analyzed-building-glow', 'none');
                 publishTargetBuildingRenderState('corridor', map.current);
             }, [analyzedBuilding, viewMode, isAnimating, shouldHideMapLibreOverlay, officialFallback3D, mapReadyGeneration]);
+
+            useReferenceMap(map, mapReadyGeneration, isVisible, nativeVWorld3D, viewMode, layerState, analyzedBuilding, setMapState, mapError);
 
             // Helper: Get Full Path Coordinates (Component Scope)
             // Updated to use the Selected Route if available
@@ -6319,6 +5931,7 @@
                         container: mapContainer.current,
                         style: {
                             version: 8,
+                            glyphs: 'https://tiles.openfreemap.org/fonts/{fontstack}/{range}.pbf',
                             sources: {
                                 'vworld-base': {
                                     type: 'raster',
@@ -6554,10 +6167,6 @@
                         }
                     });
 
-                    // Initial Fetch on Load
-                    const c = map.current.getCenter();
-                    fetchBuildings(c.lat, c.lng);
-                    if (typeof fetchDangerZones === 'function') fetchDangerZones(c.lat, c.lng);
                     map.current.on('mousemove', (e) => {
                         const features = queryRenderedFeaturesIfLayersExist(
                             map.current,
@@ -6605,9 +6214,12 @@
                 };
             }, [onMapClick]);
 
+            const previousView = useRef(null);
             // Effect to handle View Mode and Layer Toggles
             useEffect(() => {
                 if (!map.current || !mapLoadedRef.current) return;
+                const modeChanged = previousView.current !== viewMode;
+                previousView.current = viewMode;
 
                 // 1. View Mode
                 if (viewMode === '2d') {
@@ -6620,7 +6232,7 @@
                     ['analyzed-building-3d', 'analyzed-building-roof', 'analyzed-building-glow'].forEach((layerId) => {
                         setLayerVisibilityIfExists(map.current, layerId, 'none');
                     });
-                    map.current.easeTo({ pitch: 0, duration: 0 });
+                    if (modeChanged) map.current.easeTo({ pitch: 0, duration: 0 });
                 } else if (nativeVWorld3D) {
                     map.current.setLayoutProperty('vworld-base-layer', 'visibility', 'none');
                     map.current.setLayoutProperty('vworld-sat-layer', 'visibility', 'none');
@@ -6629,11 +6241,7 @@
                     if (map.current.getLayer('3d-context-buildings')) map.current.setLayoutProperty('3d-context-buildings', 'visibility', 'none');
                     if (map.current.getLayer('3d-context-caps')) map.current.setLayoutProperty('3d-context-caps', 'visibility', 'none');
                     if (map.current.getLayer('3d-context-outline')) map.current.setLayoutProperty('3d-context-outline', 'visibility', 'none');
-                    if (map.current.getLayer('analyzed-building-footprint')) map.current.setLayoutProperty('analyzed-building-footprint', 'visibility', 'none');
-                    if (map.current.getLayer('analyzed-building-3d')) map.current.setLayoutProperty('analyzed-building-3d', 'visibility', 'none');
-                    if (map.current.getLayer('analyzed-building-roof')) map.current.setLayoutProperty('analyzed-building-roof', 'visibility', 'none');
-                    if (map.current.getLayer('analyzed-building-glow')) map.current.setLayoutProperty('analyzed-building-glow', 'visibility', 'none');
-        map.current.easeTo({ pitch: 60, bearing: 0, duration: 0 });
+        if (modeChanged) map.current.easeTo({ pitch: 60, bearing: 0, duration: 0 });
       } else if (buildingRenderMode === "native") {
         map.current.setLayoutProperty("vworld-base-layer", "visibility", "none");
         map.current.setLayoutProperty("vworld-sat-layer", "visibility", "visible");
@@ -6643,11 +6251,7 @@
         if (map.current.getLayer("3d-context-buildings")) map.current.setLayoutProperty("3d-context-buildings", "visibility", "none");
         if (map.current.getLayer("3d-context-caps")) map.current.setLayoutProperty("3d-context-caps", "visibility", "none");
         if (map.current.getLayer("3d-context-outline")) map.current.setLayoutProperty("3d-context-outline", "visibility", "none");
-        if (map.current.getLayer("analyzed-building-footprint")) map.current.setLayoutProperty("analyzed-building-footprint", "visibility", "none");
-        if (map.current.getLayer("analyzed-building-3d")) map.current.setLayoutProperty("analyzed-building-3d", "visibility", "none");
-        if (map.current.getLayer("analyzed-building-roof")) map.current.setLayoutProperty("analyzed-building-roof", "visibility", "none");
-        if (map.current.getLayer("analyzed-building-glow")) map.current.setLayoutProperty("analyzed-building-glow", "visibility", "none");
-        map.current.easeTo({ pitch: 60, bearing: 0, duration: 0 });
+        if (modeChanged) map.current.easeTo({ pitch: 60, bearing: 0, duration: 0 });
       } else {
                     map.current.setLayoutProperty('vworld-base-layer', 'visibility', 'none');
                     map.current.setLayoutProperty('vworld-sat-layer', 'visibility', 'visible');
@@ -6655,7 +6259,7 @@
                     if (map.current.getLayer('3d-context-buildings')) map.current.setLayoutProperty('3d-context-buildings', 'visibility', 'none');
                     if (map.current.getLayer('3d-context-caps')) map.current.setLayoutProperty('3d-context-caps', 'visibility', 'none');
                     if (map.current.getLayer('3d-context-outline')) map.current.setLayoutProperty('3d-context-outline', 'visibility', 'none');
-                    map.current.easeTo({ pitch: 52, bearing: followCamera ? -28 : 0, duration: 0 });
+                    if (modeChanged) map.current.easeTo({ pitch: 52, bearing: followCamera ? -28 : 0, duration: 0 });
                 }
 
                 // 2. Layers
@@ -6748,6 +6352,7 @@
             }, [
                 viewMode,
                 layerToggles,
+                officialLayerSupport,
                 buildingRenderMode,
                 vworldStatus,
                 nativeVWorldReady,
@@ -6779,26 +6384,11 @@
                     });
                 }
 
-                if (mapLoadedRef.current) {
-                    fetchBuildings(pointA.lat, pointA.lon);
-                    fetchDangerZones(pointA.lat, pointA.lon);
-                }
-
                 if (nativeVWorldReady && vworldManagerRef.current && !followCamera && !isAnimating) {
                     vworldManagerRef.current.setCamera(pointA.lat, pointA.lon, 1200, -72, 0);
                 }
 
             }, [pointA, pointB, nativeVWorldReady, followCamera, isAnimating]);
-
-            useEffect(() => {
-                if (!map.current || !mapLoadedRef.current || !analyzedBuilding) return;
-                const mapCenter = map.current.getCenter ? map.current.getCenter() : null;
-                const center = analyzedBuilding.geometry
-                    ? getGeometryCenter(analyzedBuilding.geometry)
-                    : (mapCenter ? [mapCenter.lng, mapCenter.lat] : null);
-                if (!center) return;
-                fetchBuildings(center[1], center[0], analyzedBuilding);
-            }, [analyzedBuilding]);
 
             // Effect: Render Selected Route Line
             useEffect(() => {
@@ -6933,113 +6523,11 @@
                 vworldManagerRef.current.setRoute(coords, routeColor, 4);
             }, [pointA, pointB, waypoints, activeRoutes, selectedRouteIndex, vworldStatus]);
 
-            // Function to fetch real building data from Overpass API (with fallback)
-            const fetchBuildings = async (lat, lon, focusBuilding = null) => {
-                const range = 0.003; // ~300m radius for faster response
-                const query = `[out:json][timeout:15];(way["building"](${lat - range},${lon - range},${lat + range},${lon + range}););out body;>;out skel qt;`;
-
-                // Try multiple Overpass endpoints
-                const endpoints = getOverpassEndpoints([
-                    'https://overpass-api.de/api/interpreter',
-                    'https://lz4.overpass-api.de/api/interpreter',
-                    'https://overpass.private.coffee/api/interpreter',
-                    'https://maps.mail.ru/osm/tools/overpass/api/interpreter'
-                ]);
-
-                const fallbackSeedCenter = Array.isArray(focusBuilding?.geometry) && focusBuilding.geometry.length >= 4
-                    ? getGeometryCenter(focusBuilding.geometry) || [lon, lat]
-                    : [lon, lat];
-                const fallbackSeedPromise = resolveFallbackBuildingCollections({
-                    lat: fallbackSeedCenter[1],
-                    lon: fallbackSeedCenter[0],
-                    focusBuilding
-                }).catch(() => null);
-                let fallbackSeedCancelled = false;
-                const fallbackSeedTimer = window.setTimeout(async () => {
-                    if (fallbackSeedCancelled || !map.current || getGeoJsonSourceFeatureCount(map.current, 'osm-buildings') > 0) return;
-                    const seedCollections = await fallbackSeedPromise;
-                    if (fallbackSeedCancelled || !seedCollections || !map.current || !map.current.getSource('osm-buildings')) return;
-
-                    map.current.getSource('osm-buildings').setData(seedCollections.enrichedGeojson);
-                    if (map.current.getSource('enhanced-context-buildings')) {
-                        map.current.getSource('enhanced-context-buildings').setData(seedCollections.contextGeojson);
-                    }
-
-                    contextFeaturesRef.current = seedCollections.contextGeojson.features || [];
-                }, 650);
-
-                let data = null;
-                for (const endpoint of endpoints) {
-                    try {
-                        const controller = new AbortController();
-                        const timeoutId = setTimeout(() => controller.abort(), 10000);
-
-                        const response = await fetch(endpoint, {
-                            method: 'POST',
-                            body: 'data=' + encodeURIComponent(query),
-                            headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-                            signal: controller.signal
-                        });
-                        clearTimeout(timeoutId);
-
-                        if (response.ok) {
-                            data = await response.json();
-                            debugLog('Overpass OK from:', endpoint);
-                            break;
-                        }
-                    } catch (e) {
-                        debugWarn('Overpass endpoint failed:', endpoint, e.message);
-                    }
-                }
-
-                // Convert to GeoJSON
-                // Convert to GeoJSON
-                let geojson = { type: 'FeatureCollection', features: [] };
-                try {
-                    if (data && typeof osmtogeojson === 'function') {
-                        geojson = osmtogeojson(data);
-                    } else if (!data) {
-                        setOverpassUnavailable();
-                        debugWarn('All Overpass endpoints failed; using fallback building footprint.');
-                    } else {
-                        console.error('osmtogeojson library not loaded');
-                    }
-                } catch (e) {
-                    console.error('osmtogeojson conversion failed:', e);
-                }
-
-                const focusCenter = focusBuilding?.geometry ? getGeometryCenter(focusBuilding.geometry) : (analyzedBuilding?.geometry ? getGeometryCenter(analyzedBuilding.geometry) : [lon, lat]);
-                let { enrichedGeojson, contextGeojson } = await enrichBuildingFeatureCollection(geojson, {
-                    focusLat: focusCenter ? focusCenter[1] : lat,
-                    focusLon: focusCenter ? focusCenter[0] : lon,
-                    contextRadiusM: focusBuilding || analyzedBuilding ? 280 : 200,
-                    maxLookups: focusBuilding || analyzedBuilding ? 16 : 8
-                });
-
-                if (!Array.isArray(enrichedGeojson?.features) || enrichedGeojson.features.length === 0) {
-                    const fallbackCollections = await resolveFallbackBuildingCollections({
-                        lat: focusCenter ? focusCenter[1] : lat,
-                        lon: focusCenter ? focusCenter[0] : lon,
-                        focusBuilding: focusBuilding || analyzedBuilding || null
-                    });
-                    enrichedGeojson = fallbackCollections.enrichedGeojson;
-                    contextGeojson = fallbackCollections.contextGeojson;
-                }
-
-                contextFeaturesRef.current = contextGeojson.features || [];
-
-                if (map.current.getSource('osm-buildings')) {
-                    map.current.getSource('osm-buildings').setData(enrichedGeojson);
-                }
-                if (map.current.getSource('enhanced-context-buildings')) {
-                    map.current.getSource('enhanced-context-buildings').setData(contextGeojson);
-                }
-
-                fallbackSeedCancelled = true;
-                if (fallbackSeedTimer) window.clearTimeout(fallbackSeedTimer);
-
-                persistContextFootprintsBestEffort(contextGeojson.features || []);
-            };
+            useEffect(() => {
+                if (!isVisible || !mapReadyGeneration || !map.current || nativeVWorld3D) return;
+                const c = map.current.getCenter();
+                fetchDangerZones(pointA?.lat ?? c.lat, pointA?.lon ?? c.lng);
+            }, [isVisible, mapReadyGeneration, nativeVWorld3D, pointA]);
 
             // Function to fetch danger zones (intersections, traffic signals)
             const fetchDangerZones = async (lat, lon) => {
@@ -7866,8 +7354,9 @@
             const [selectedRouteIndex, setSelectedRouteIndex] = useState(0);
 
             // Map View State
-            const [viewMode, setViewMode] = useState('2d'); // '2d' | '3d'
-            const [buildingRenderMode, setBuildingRenderMode] = useState('native'); // 'native' | 'hybrid' | 'box'
+            const [mapState, setMapState] = useState({ native: false, tiles: 'checking' });
+            const [viewMode, setViewMode] = useState(() => isValidVWorldApiKey(vworldApiKey) ? '3d' : '2d'); // '2d' | '3d'
+            const buildingRenderMode = 'native';
             const [isFullScreen, setIsFullScreen] = useState(false);
             const [isCompactMapUi, setIsCompactMapUi] = useState(() => {
                 try {
@@ -8010,6 +7499,7 @@
 
             const toggleAppFullscreen = async () => {
                 const nextState = !isFullScreen;
+                if (nextState && isCompactMapUi) setIsMapControlPanelOpen(false);
                 setIsFullScreen(nextState);
 
                 try {
@@ -8048,11 +7538,13 @@
                 }, 120);
             };
 
-            const isLayerActionable = (layer) => (
-                layerState.layers[layer]?.support === 'contract-only'
-                || (Object.prototype.hasOwnProperty.call(OFFICIAL_MAP_LAYER_CODES, layer)
-                    && (viewMode === '3d' || layerState.layers[layer]?.support === 'available'))
-            );
+            const supportForView = (key) => {
+                const support = layerState.layers[key]?.support || 'unsupported';
+                if (!OFFICIAL_MAP_LAYER_CODES[key]) return support;
+                return appUtils.mapLayerSource(key, viewMode, support, mapState.native, registryName(bldg), mapState.tiles);
+            };
+            const isLayerActionable = (key) => ['native-shared', 'available', 'registry', 'osm', 'tile-error']
+                .includes(supportForView(key));
 
             const toggleLayer = (layer) => {
                 if (!isLayerActionable(layer)) return;
@@ -8240,7 +7732,7 @@
                     || bldg?.buld_nm_dc
                     || bldg?.name
                     || '건물 선택 전';
-                const addressLabel = bldg?.address_label || addr || '지도에서 위치를 선택하세요';
+                const addressLabel = String(bldg?.address_label || addr || '지도에서 위치를 선택하세요').replace(/^[📍🏢]\s*/u, '');
                 const sizeLabel = bldg?.verified_height_available && Number.isInteger(bldg.estimated_floors)
                     ? bldg.estimated_floors + '층' : '층수 미확인';
                 const heightLabel = bldg?.verified_height_available && Number.isFinite(bldg.verified_height_m)
@@ -8359,20 +7851,11 @@
 
             // Control Panel Component
             const MapControlPanel = ({ inlineOnCompact = false } = {}) => {
-                const readableLayerToggles = getMapReadableLayerToggles({ viewMode, layerToggles, officialLayerSupport });
-                const supportForView = (key) => {
-                    const support = layerState.layers[key]?.support || 'unsupported';
-                    return viewMode === '3d' && OFFICIAL_MAP_LAYER_CODES[key] ? 'pending-native' : support;
-                };
-                const supportLabel = (support) => (
-                    support === 'available' ? '공식'
-                        : support === 'pending-native' ? '3D 준비 대기'
-                            : support === 'checking' ? '확인 중'
-                                : support === 'available-empty' ? '응답 비어 있음'
-                                    : support === 'contract-only' ? '계약만 유지'
-                                        : support === 'unsupported_official_layer_unconfirmed' ? '공식 레이어 미확인'
-                                            : '이용 불가'
-                );
+                const supportLabel = (support) => ({
+                    'available': '공식', 'native-shared': '통합 표시', 'checking': '확인 중',
+                    'tile-error': '일부 로드 실패', 'registry': '선택 건물', 'no-name': '대장명 미확인',
+                    'osm': 'OSM 참고'
+                })[support] || '미제공';
                 const modeCards = [
                     {
                         key: '2d',
@@ -8384,13 +7867,12 @@
                     },
                     {
                         key: '3d',
-                        title: '3D VWorld',
+                        title: isValidVWorldApiKey(vworldApiKey) ? '3D VWorld' : '3D 건물',
                         subtitle: isValidVWorldApiKey(vworldApiKey) ? '브이월드 우선'
                             : getOfficialBuilding3DReceiptState(bldg).fallback_eligible ? '윤곽과 대장 높이' : '입체 형상 미확인',
                         icon: '🏙️',
                         active: viewMode === '3d',
                         onClick: () => {
-                            setBuildingRenderMode('native');
                             setViewMode('3d');
                         }
                     }
@@ -8398,11 +7880,11 @@
 
                 const toolCards = [
                     { key: 'traffic', title: '교통정보', icon: '🚦', disabled: true, support: 'unsupported', caption: '미제공' },
-                    { key: 'cctv', title: 'CCTV', icon: '📷', active: !!layerToggles.cctv, support: 'contract-only', caption: '계약만 유지', onClick: () => toggleLayer('cctv') },
+                    { key: 'cctv', title: 'CCTV', icon: '📷', disabled: true, support: 'unsupported', caption: '미제공' },
                     { key: 'bike', title: '자전거', icon: '🚴', disabled: true, support: 'unsupported', caption: '미제공' },
                     {
                         key: 'trail_names',
-                        title: '등산로',
+                        title: ['available', 'native-shared'].includes(supportForView('trail_names')) ? '등산로' : '보행로',
                         icon: '⛰️',
                         official: true,
                         support: supportForView('trail_names'),
@@ -8419,13 +7901,7 @@
                     { key: 'admin_zones', label: '행정구역', official: true, support: supportForView('admin_zones') },
                     { key: 'subway', label: '지하철역', support: 'unsupported' },
                     { key: 'bus', label: '버스정류장', support: 'unsupported' },
-                    { key: 'poi_names', label: 'POI 미확인', support: supportForView('poi_names') }
-                ];
-
-                const renderCards = [
-                    { key: 'native', label: 'VWorld', active: buildingRenderMode === 'native', onClick: () => setBuildingRenderMode('native') },
-                    { key: 'hybrid', label: '혼합', active: buildingRenderMode === 'hybrid', onClick: () => setBuildingRenderMode('hybrid') },
-                    { key: 'box', label: '박스', active: buildingRenderMode === 'box', onClick: () => setBuildingRenderMode('box') }
+                    { key: 'poi_names', label: '주요 장소', support: supportForView('poi_names') }
                 ];
 
                 const compactInline = isCompactMapUi && inlineOnCompact;
@@ -8459,7 +7935,7 @@
                                         disabled={tool.disabled}
                                         data-layer-key={tool.key}
                                         data-layer-support={tool.support || 'available'}
-                                        data-official-layer={tool.official ? 'true' : undefined}
+                                        data-official-layer={tool.support === 'available' ? 'true' : undefined}
                                         className={`naver-tool-card ${tool.active ? 'active' : ''} ${tool.disabled ? 'disabled' : ''}`}
                                         onClick={tool.onClick}
                                         title={tool.caption || tool.title}
@@ -8481,11 +7957,11 @@
                                         className="naver-toggle-item"
                                         data-layer-key={row.key}
                                         data-layer-support={row.support}
-                                        data-official-layer={row.official ? 'true' : undefined}
+                                        data-official-layer={row.support === 'available' ? 'true' : undefined}
                                     >
                                         <input
                                             type="checkbox"
-                                            checked={isLayerActionable(row.key) && !!readableLayerToggles[row.key]}
+                                            checked={isLayerActionable(row.key) && !!layerToggles[row.key]}
                                             disabled={!isLayerActionable(row.key)}
                                             onChange={() => toggleLayer(row.key)}
                                         />
@@ -8496,22 +7972,16 @@
                             </div>
                         </div>
 
-                        <div className="naver-drawer-section">
-                            <div className="naver-drawer-title">건물 렌더</div>
-                            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: '8px' }}>
-                                {renderCards.map((card) => (
-                                    <button
-                                        key={card.key}
-                                        type="button"
-                                        className={`naver-chip ${card.active ? 'active' : ''}`}
-                                        style={{ justifyContent: 'center', minHeight: '42px' }}
-                                        onClick={card.onClick}
-                                    >
-                                        <span>{card.label}</span>
-                                    </button>
-                                ))}
+                        {!mapState.native && (
+                            <div className="naver-drawer-section text-xs text-slate-600">
+                                도로·지명·경계·보행로는 참고용입니다. 비행 판정에는 사용하지 않습니다.
+                                <div className="mt-1">
+                                    <a href="https://openfreemap.org/" target="_blank" rel="noreferrer">OpenFreeMap</a>
+                                    {' · '}<a href="https://openmaptiles.org/" target="_blank" rel="noreferrer">© OpenMapTiles</a>
+                                    {' · '}<a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">© OpenStreetMap</a>
+                                </div>
                             </div>
-                        </div>
+                        )}
 
                         <div className="naver-drawer-section">
                             <button onClick={toggleAppFullscreen} className="naver-footer-button">
@@ -8521,7 +7991,7 @@
                     </div>
                 );
 
-                if (!isCompactMapUi || (isFullScreen && !compactInline)) {
+                if (!isCompactMapUi || (isFullScreen && !compactInline && isMapControlPanelOpen)) {
                     return drawerBody;
                 }
 
@@ -8538,11 +8008,11 @@
                         >
                             {isMapControlPanelOpen ? '지도 도구 닫기' : '지도 도구'}
                         </button>
+                        {isFullScreen && <button type="button" className="naver-drawer-toggle" onClick={toggleAppFullscreen}>↙ 축소</button>}
                     </div>
                 );
             };
 
-            // 안전한 로직 처리 (osmData는 Overpass API 결과 포함)
             const onSelect = (lat, lon, osmData) => {
                 // If Selecting Waypoint, Hijack click
                 if (selectingPoint) {
@@ -8590,6 +8060,7 @@
                 };
 
                 setLoc({ lat: lookupLat, lon: lookupLon });
+                setAddr(isInitialSelection && clickInfo?.name ? clickInfo.name : '위치 확인 중...');
                 setMgrsCoord(convertToMGRS(lookupLat, lookupLon)); // 군사좌표 변환
                 setEvalRes(null);
                 setBldg(null);
@@ -8634,7 +8105,7 @@
                             && obs.distance_km >= 0 && obs.distance_km <= 50 && Number.isFinite(obs.wind_speed_mps)
                             && obs.wind_speed_mps >= 0 && (minute ? /^(?:[동서남북]{1,3}|정온)$/.test(obs.wind_direction_label)
                                 : Number.isFinite(obs.wind_direction_deg))) {
-                            setReference(obs);
+                            setReference({ ...obs, gaps: appUtils.weatherGaps(d.weather?.missing_fields) });
                             delay = Math.min(ttl - age, minute ? 180000 : 3600000);
                         }
                     } catch {
@@ -8657,23 +8128,22 @@
                     || clickInfo?.building?.road?.name
                     || clickInfo?.building?.feature_info?.road_name
                     || clickInfo?.building?.feature_info?.road?.name
-                    || clickInfo?.name
                     || null;
                 const selectionQuery = '&selection_id=' + encodeURIComponent(selectionId);
                 const roadWidthQuery = '?lat=' + lookupLat + '&lon=' + lookupLon + selectionQuery + (roadNameForWidthLookup ? '&road_name=' + encodeURIComponent(roadNameForWidthLookup) : '');
 
-                // 2. Feature Info (VWorld featureInfo -> official building API -> label fallback)
+                // Keep the registry responsive even if the two road requests time out.
+                const roadResults = Promise.allSettled([
+                    fetchJsonWithApiFallback('/api/road-width' + roadWidthQuery, { cache: 'no-store' }),
+                    fetchJsonWithApiFallback('/api/canyon-width' + roadWidthQuery, { cache: 'no-store' }),
+                ]);
                 Promise.allSettled([
                     fetchJsonWithApiFallback('/api/building-height?lat=' + lookupLat + '&lon=' + lookupLon + selectionQuery, { cache: 'no-store' }),
                     fetchJsonWithApiFallback('/api/building-footprint?lat=' + lookupLat + '&lon=' + lookupLon + selectionQuery, { cache: 'no-store' }),
-                    fetchJsonWithApiFallback('/api/road-width' + roadWidthQuery, { cache: 'no-store' }),
-                    fetchJsonWithApiFallback('/api/canyon-width' + roadWidthQuery, { cache: 'no-store' }),
-                ]).then(([heightResult, footprintResult, roadWidthResult, canyonWidthResult]) => {
-                    if (lastSelectionMetaRef.current?.selection_id !== selectionId) return;
+                ]).then(([heightResult, footprintResult]) => {
+                    if (!current()) return;
                     const heightData = heightResult?.status === 'fulfilled' && heightResult.value?.selection_id === selectionId ? heightResult.value : null;
                     const footprintData = footprintResult?.status === 'fulfilled' && footprintResult.value?.selection_id === selectionId ? footprintResult.value : null;
-                    const officialRoadWidthData = roadWidthResult?.status === 'fulfilled' && roadWidthResult.value?.selection_id === selectionId ? roadWidthResult.value : null;
-                    const officialCanyonWidthData = canyonWidthResult?.status === 'fulfilled' && canyonWidthResult.value?.selection_id === selectionId ? canyonWidthResult.value : null;
                     const resolvedClickInfo = clickInfo;
                     let finalBldg = selectedBuilding(heightData, footprintData, resolvedClickInfo, selectionId);
                     const officialFootprintGeometry = Array.isArray(finalBldg?.footprint?.geometry) && finalBldg.footprint.geometry.length >= 4
@@ -8717,55 +8187,50 @@
                     const shouldSuppressBuildingPanel = suppressInitialEstimate || suppressFallbackBuilding;
 
                     setBldg(shouldSuppressBuildingPanel ? null : finalBldg);
-                    if (!shouldSuppressBuildingPanel) {
-                        persistFootprintCacheBestEffort(lat, lon, finalBldg);
-                    }
 
                     // 폼에 건물 높이 자동 입력
-                    if (!shouldSuppressBuildingPanel && finalBldg.verified_height_available && Number.isFinite(Number(finalBldg.estimated_height_m))) {
-                        setForm(p => Object.assign({}, p, {
+                    if (!shouldSuppressBuildingPanel && finalBldg.verified_height_available && Number.isFinite(finalBldg.estimated_height_m)) {
+                        setForm(p => p.building_height_source === 'manual_user' ? p : Object.assign({}, p, {
                             building_height: finalBldg.estimated_height_m,
                             building_height_source: finalBldg.building_height_source
                                 || (finalBldg.isMeasured ? 'official_height' : 'high_confidence_estimate')
                         }));
                     }
-                    const fallbackRoadWidth = buildRoadWidthFallback(resolvedClickInfo?.road);
-                    const selectedRoadWidth = officialRoadWidthData?.available ? officialRoadWidthData : fallbackRoadWidth;
-                    if (resolvedClickInfo?.road && Number.isFinite(Number(selectedRoadWidth?.width_m))) {
-                        resolvedClickInfo.road.width = Number(selectedRoadWidth.width_m);
-                        resolvedClickInfo.road.width_source = selectedRoadWidth.source || resolvedClickInfo.road.width_source || null;
-                        resolvedClickInfo.road.official_available = !!selectedRoadWidth.official_available;
-                        resolvedClickInfo.road.source_chain = selectedRoadWidth.source_chain || resolvedClickInfo.road.source_chain || null;
-                        resolvedClickInfo.road.reason = selectedRoadWidth.reason || resolvedClickInfo.road.reason || null;
-                    }
-                    setRoadWidthMeta({
-                        official_lookup: officialRoadWidthData,
-                        fallback: fallbackRoadWidth,
-                        selected: selectedRoadWidth,
-                        canyon: officialCanyonWidthData
+                    roadResults.then(([roadWidthResult, canyonWidthResult]) => {
+                        if (!current()) return;
+                        const officialRoadWidthData = roadWidthResult?.status === 'fulfilled' && roadWidthResult.value?.selection_id === selectionId ? roadWidthResult.value : null;
+                        const officialCanyonWidthData = canyonWidthResult?.status === 'fulfilled' && canyonWidthResult.value?.selection_id === selectionId ? canyonWidthResult.value : null;
+                        const fallbackRoadWidth = buildRoadWidthFallback(resolvedClickInfo?.road);
+                        const selectedRoadWidth = officialRoadWidthData?.available ? officialRoadWidthData : fallbackRoadWidth;
+                        setRoadWidthMeta({
+                            official_lookup: officialRoadWidthData,
+                            fallback: fallbackRoadWidth,
+                            selected: selectedRoadWidth,
+                            canyon: officialCanyonWidthData
+                        });
+                        const officialFacadeGap = officialCanyonWidthData?.official_available === true
+                            && Number.isFinite(officialCanyonWidthData?.facade_gap_m)
+                            && Number(officialCanyonWidthData.facade_gap_m) > 0
+                            ? Number(officialCanyonWidthData.facade_gap_m)
+                            : null;
+                        if (!shouldSuppressBuildingPanel && officialFacadeGap !== null) {
+                            setForm(p => p.street_width_source === 'manual_user' ? p : Object.assign({}, p, {
+                                street_width: officialFacadeGap,
+                                street_width_source: officialCanyonWidthData.source || 'official_canyon_width',
+                                street_width_source_detail: officialCanyonWidthData.reason || null,
+                                street_width_official_available: true,
+                                street_width_official_reason: null
+                            }));
+                        } else if (!shouldSuppressBuildingPanel) {
+                            setForm(p => p.street_width_source === 'manual_user' ? p : Object.assign({}, p, {
+                                street_width: '',
+                                street_width_source: officialCanyonWidthData?.source || 'official_canyon_width_unavailable',
+                                street_width_source_detail: officialCanyonWidthData?.reason || 'official_canyon_width_unavailable',
+                                street_width_official_available: false,
+                                street_width_official_reason: officialCanyonWidthData?.reason || 'official_canyon_width_unavailable'
+                            }));
+                        }
                     });
-                    const officialFacadeGap = officialCanyonWidthData?.official_available === true
-                        && Number.isFinite(Number(officialCanyonWidthData?.facade_gap_m))
-                        && Number(officialCanyonWidthData.facade_gap_m) > 0
-                        ? Number(officialCanyonWidthData.facade_gap_m)
-                        : null;
-                    if (!shouldSuppressBuildingPanel && officialFacadeGap !== null) {
-                        setForm(p => Object.assign({}, p, {
-                            street_width: officialFacadeGap,
-                            street_width_source: officialCanyonWidthData.source || 'official_canyon_width',
-                            street_width_source_detail: officialCanyonWidthData.reason || null,
-                            street_width_official_available: true,
-                            street_width_official_reason: null
-                        }));
-                    } else if (!shouldSuppressBuildingPanel) {
-                        setForm(p => Object.assign({}, p, {
-                            street_width: '',
-                            street_width_source: officialCanyonWidthData?.source || 'official_canyon_width_unavailable',
-                            street_width_source_detail: officialCanyonWidthData?.reason || 'official_canyon_width_unavailable',
-                            street_width_official_available: false,
-                            street_width_official_reason: officialCanyonWidthData?.reason || 'official_canyon_width_unavailable'
-                        }));
-                    }
 
                     // 3. Address (featureInfo/공식 건물명 우선, 없으면 Nominatim)
                     const roadInfo = resolvedClickInfo?.road
@@ -8808,10 +8273,11 @@
                         : (sanitizedBuildingLabel
                             || (hasBuildingContext ? '선택된 건물' : null));
                     const addressParts = [];
-                    if (displayBuildingLabel) addressParts.push(`🏢 ${displayBuildingLabel}`);
+                    if (finalBldg?.address && typeof finalBldg.address === 'string') addressParts.push(finalBldg.address);
+                    else if (displayBuildingLabel) addressParts.push([lookupLat.toFixed(6), lookupLon.toFixed(6)].join(', '));
                     if (roadInfo) addressParts.push(roadInfo);
                     const selectionLabel = isInitialSelection && clickInfo?.name
-                        ? `📍 ${String(clickInfo.name).trim()}`
+                        ? String(clickInfo.name).trim()
                         : '';
 
                     if (addressParts.length > 0) {
@@ -8952,12 +8418,12 @@
                     },
                     baseImagery: BASE_IMAGERY_STATUS,
                     layerSupport: {
-                        road_names: viewMode === '3d' ? 'pending-native' : officialLayerSupport.road_names,
-                        building_names: viewMode === '3d' ? 'pending-native' : officialLayerSupport.building_names,
-                        admin_zones: viewMode === '3d' ? 'pending-native' : officialLayerSupport.admin_zones,
-                        trail_names: viewMode === '3d' ? 'pending-native' : officialLayerSupport.trail_names,
+                        road_names: supportForView('road_names'),
+                        building_names: supportForView('building_names'),
+                        admin_zones: supportForView('admin_zones'),
+                        trail_names: supportForView('trail_names'),
                         traffic: 'unsupported',
-                        cctv: 'contract-only',
+                        cctv: 'unsupported',
                         bike: 'unsupported_official_layer_unconfirmed',
                         poi_names: 'unsupported_official_layer_unconfirmed'
                     },
@@ -9269,7 +8735,7 @@
                         >
                             <div className="font-bold text-lg">3. 3D 시뮬레이터</div>
                             <div className="text-xs opacity-70">드론 1인칭 비행 & 로드뷰</div>
-                            <span className="ml-2 px-2 py-0.5 bg-green-500 text-white text-[10px] rounded-full font-bold animate-pulse">LIVE</span>
+                            <span className="ml-2 px-2 py-0.5 bg-slate-600 text-white text-[10px] rounded-full font-bold">시험 지도</span>
                         </button>
                     </nav>
 
@@ -9280,7 +8746,7 @@
                                 style={{ height: isFullScreen ? 'calc(var(--app-vh, 1vh) * 100)' : 'max(400px, calc(calc(var(--app-vh, 1vh) * 100) - 250px))' }}>
                                 <MapComponent
                                     lat={loc.lat} lon={loc.lon} onLocationSelect={onSelect}
-                                    viewMode={viewMode} layerState={layerState} vworldApiKey={vworldApiKey} isFullScreen={isFullScreen}
+                                    viewMode={viewMode} layerState={layerState} setMapState={setMapState} vworldApiKey={vworldApiKey} isFullScreen={isFullScreen}
                                     analyzedBuilding={bldg}
                                     isVisible={activeTab === 'flight'}
                                     buildingRenderMode={buildingRenderMode}
@@ -9397,6 +8863,8 @@
                                     {reference && <div className="mb-3 text-sm text-amber-200" data-kma-reference="">
                                         <b>{reference.station_name} 관측소 · {reference.distance_km.toFixed(2)} km</b>
                                         <p>{new Date(reference.observed_at_utc).toLocaleString('ko-KR', { timeZone: 'Asia/Seoul' })} (한국시간)</p>
+                                        <p>{reference.source === 'kma_asos_hourly' ? '기상청 ASOS 시간 관측' : '기상청 관측'} · 참고용</p>
+                                        {reference.gaps && <p>판정에 필요한 {reference.gaps} 관측값이 없습니다.</p>}
                                         <p>인근 관측소의 참고 자료이며 비행 판정에는 사용하지 않습니다.</p>
                                     </div>}
                                     {!weatherLoading && !w && !reference && <p>현재 관측값을 확인할 수 없습니다.</p>}
@@ -9720,7 +9188,7 @@
                                 isAnimating={isAnimating} setIsAnimating={setIsAnimating}
                                 animationSpeed={animationSpeed}
                                 viewMode={activeTab === 'simulator' ? '3d' : viewMode}
-                                layerState={layerState}
+                                layerState={layerState} setMapState={setMapState}
                                 vworldApiKey={vworldApiKey}
                                 onMapClick={(lat, lon) => handleMapClick(lat, lon)}
                                 isFullScreen={activeTab === 'simulator' || isFullScreen}
@@ -9833,7 +9301,7 @@
                             </div>
                         </div>
 
-                        {(activeTab === 'corridor' || activeTab === 'simulator') && isCompactMapUi ? <MapControlPanel inlineOnCompact={true} /> : null}
+                        {(activeTab === 'corridor' || activeTab === 'simulator') && isCompactMapUi && !isFullScreen ? <MapControlPanel inlineOnCompact={true} /> : null}
 
                         {/* TAB 2 SPECIFIC UI: FOOTER (Results & Settings) */}
                         <div style={{ display: activeTab === 'corridor' ? 'block' : 'none' }}>

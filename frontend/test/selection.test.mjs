@@ -102,3 +102,18 @@ test('기상청 매분 관측표의 방위는 원문으로 사용하고 15분 �
     assert.equal(shown.gust_speed, undefined)
     assert.equal(displayWeather(report, place, now + 900000).unavailable, true)
 })
+
+test('ASOS 결측을 중복 없이 표시하고 관측값을 판정 근거로 승격하지 않는다', () => {
+    const place = selectionAt(37.5662952, 126.9779451)
+    const now = Date.now()
+    const shown = displayWeather({
+        selection_id: place.selection_id, official_available: false,
+        weather: { missing_fields: ['VS', 'GST_WS', 'VS', 'toString', 'unknown'] },
+        reference_observation: { source: 'kma_asos_hourly', observed_at_utc: new Date(now).toISOString(),
+            wind_speed_mps: 1.3, wind_direction_deg: 50, station_name: '서울', distance_km: 1.18 },
+    }, place, now)
+    assert.equal(shown.reference, true)
+    assert.equal(shown.asos, true)
+    assert.equal(shown.gaps, '시정·돌풍속')
+    assert.equal(shown.gust_speed, undefined)
+})

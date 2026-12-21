@@ -7,6 +7,7 @@
 ```mermaid
 flowchart LR
     P[Cloudflare 지도] --> F[Pages Functions]
+    P -.->|표시 전용| O[OpenFreeMap 도로·지명·경계·보행로]
     D[한국어 대시보드] --> API[Render FastAPI]
     F --> API
     API --> B[건물 선택]
@@ -31,16 +32,17 @@ flowchart LR
 
 | 기능 | 지도 | 대시보드 | 서버 처리 함수 |
 | --- | --- | --- | --- |
-| 건축물대장 높이 | [index.html 4530](../pages/index.html#L4530) · [index.html 8667](../pages/index.html#L8667) · [app-buildings.js 19](../pages/js/app-buildings.js#L19) | [App.jsx 216](../frontend/src/App.jsx#L216) | [`GET /api/building-height`](../backend/main.py#L4080) · `get_building_height` |
-| 건물 윤곽 | [index.html 8668](../pages/index.html#L8668) | — | [`GET /api/building-footprint`](../backend/main.py#L4121) · `get_building_footprint` |
-| 지상 관측 | [app-services.js 95](../pages/js/app-services.js#L95) | [App.jsx 193](../frontend/src/App.jsx#L193) | [`GET /api/weather`](../backend/main.py#L3358) · `get_weather_api` |
-| 도로 폭 | [index.html 8669](../pages/index.html#L8669) | — | [`GET /api/road-width`](../backend/main.py#L3311) · `get_road_width_api` |
-| 건물 간 이격폭 | [index.html 8670](../pages/index.html#L8670) | — | [`GET /api/canyon-width`](../backend/main.py#L3322) · `get_canyon_width_api` |
-| 지점 판정 | [index.html 7818](../pages/index.html#L7818) · [app-services.js 103](../pages/js/app-services.js#L103) | [App.jsx 246](../frontend/src/App.jsx#L246) | [`POST /api/evaluate`](../backend/main.py#L3413) · `evaluate_flight` |
+| 건축물대장 높이 | [index.html 8141](../pages/index.html#L8141) · [app-buildings.js 19](../pages/js/app-buildings.js#L19) | [App.jsx 218](../frontend/src/App.jsx#L218) | [`GET /api/building-height`](../backend/main.py#L4080) · `get_building_height` |
+| 건물 윤곽 | [index.html 8142](../pages/index.html#L8142) | — | [`GET /api/building-footprint`](../backend/main.py#L4121) · `get_building_footprint` |
+| 지상 관측 | [app-services.js 95](../pages/js/app-services.js#L95) | [App.jsx 195](../frontend/src/App.jsx#L195) | [`GET /api/weather`](../backend/main.py#L3358) · `get_weather_api` |
+| 도로 폭 | [index.html 8137](../pages/index.html#L8137) | — | [`GET /api/road-width`](../backend/main.py#L3311) · `get_road_width_api` |
+| 건물 간 이격폭 | [index.html 8138](../pages/index.html#L8138) | — | [`GET /api/canyon-width`](../backend/main.py#L3322) · `get_canyon_width_api` |
+| 지점 판정 | [index.html 7306](../pages/index.html#L7306) · [app-services.js 103](../pages/js/app-services.js#L103) | [App.jsx 248](../frontend/src/App.jsx#L248) | [`POST /api/evaluate`](../backend/main.py#L3413) · `evaluate_flight` |
 | 경로 모의 분석 | — | [CorridorSimulation.jsx 90](../frontend/src/components/CorridorSimulation.jsx#L90) | [`POST /api/corridor-analysis`](../backend/main.py#L3834) · `analyze_corridor` |
 
 ## 구현과 검증
 
+- [지도 표시](../pages/js/app-utils.js)는 [OpenFreeMap](https://openfreemap.org/quick_start/)의 도로·지명·경계·보행로를 참고용으로 그립니다. OpenStreetMap 자료는 판정에 사용하지 않습니다. 대장을 대조한 선택 건물의 명칭과 높이는 별도로 표시합니다.
 - 도로 폭과 건물 사이의 이격폭을 구분합니다. 같은 건물과 맞은편 건물, 사이를 가로지르는 도로의 형상이 모두 확인돼야 이격폭을 씁니다.
 - [지도 판정](../pages/js/app-utils.js)은 서버의 `ready`, 선택 ID, 판정 ID, 개별 근거를 대조합니다. `RESTRICT`와 `NO_GO`도 판정 결과로 표시합니다. [경로 추천](../pages/js/app-corridor.js)은 모든 표본이 확인된 저위험 GO 경로에 한합니다.
 - [대시보드 경로](../frontend/src/status.js)는 추정 높이가 쓰이면 모의 결과를 분리하고 추천 고도와 우회 경로를 숨깁니다.

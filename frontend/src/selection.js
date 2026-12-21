@@ -64,6 +64,9 @@ export function displayWeather(data, place, now = Date.now()) {
     const age = now - Date.parse(obs?.observed_at_utc)
     const reason = data.reason || 'weather_unavailable'
     const minute = obs?.source === 'kma_minute_table'
+    const labels = { VS: '시정', GST_WS: '돌풍속', WS: '풍속', WD: '풍향', TA: '기온', HM: '상대습도' }
+    const gaps = Array.isArray(data.weather?.missing_fields)
+        ? [...new Set(data.weather.missing_fields)].filter(k => Object.hasOwn(labels, k)).map(k => labels[k]).join('·') : ''
     const maxAge = minute ? 900000 : 3600000
     const directionValid = minute ? /^(?:[동서남북]{1,3}|정온)$/.test(obs.wind_direction_label)
         : Number.isFinite(obs?.wind_direction_deg)
@@ -71,7 +74,7 @@ export function displayWeather(data, place, now = Date.now()) {
         && directionValid && Number.isFinite(obs.distance_km) && obs.distance_km >= 0 && obs.distance_km <= 50
         && obs.station_name)) return { unavailable: true, reason }
     return {
-        minute, maxAge, direction_label: minute ? obs.wind_direction_label : null,
+        minute, maxAge, gaps, asos: obs.source === 'kma_asos_hourly', direction_label: minute ? obs.wind_direction_label : null,
         reference: true, reason, station: obs.station_name, distance: obs.distance_km,
         observed: obs.observed_at_utc, wind_speed: obs.wind_speed_mps,
         wind_direction: obs.wind_direction_deg, visibility: obs.visibility_km, temperature: obs.temperature_c,
