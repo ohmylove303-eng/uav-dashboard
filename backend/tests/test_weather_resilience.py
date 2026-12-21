@@ -86,13 +86,32 @@ class WeatherResilienceTests(unittest.IsolatedAsyncioTestCase):
         line = ("202612200500 108 2 1.8 -9 -9.0 -9 1012.3 1018.0 -9 -9.0 -5.5 -8.4 71 3.0 "
                 "-9.0 -9.0 -9.0 -9.0 -9.0 -9.0 -9 -9 -9 4 2 12 -9 -9 -9 -9 45 0 0")
         row = main._parse_kma_surface_row(
-            "#START7777\n# YYMMDDHHMI STN WD WS GST GST GST PA PS PT PR TA TD HM PV RN\n"
-            "# KST ID 16 m/s WD WS TM hPa hPa\n" + line + "\n#7777END")
+            "#START7777\n# YYMMDDHHMI STN WD WS GST GST GST PA PS PT PR TA TD HM PV RN "
+            "RN RN SD SD SD WC WP WW CA CA CH CT CT CT CT VS SS SI\n"
+            "# KST ID 36 m/s WD WS TM hPa hPa\n" + line + "\n#7777END")
         self.assertEqual(row["TM"], "202612200500")
         self.assertEqual(row["GST_WS"], "-9.0")
         self.assertEqual(row["TA"], "-5.5")
         self.assertEqual(main._surface_visibility_km(row), 0.45)
         self.assertIsNone(main._parse_kma_surface_row(line))
+
+    def test_hourly_rain_total_column_does_not_shift_visibility_to_low_cloud_code(self):
+        header = ("# YYMMDDHHMI STN WD WS GST GST GST PA PS PT PR TA TD HM PV "
+                  "RN RN RN RN SD SD SD WC WP WW CA CA CH CT CT CT CT VS SS SI")
+        units = ("# KST ID 36 m/s WD WS TM hPa hPa - hPa C C % hPa "
+                 "mm DAY JUN INT HR3 DAY TOT - - - TOT MID MIN - TOP MID LOW 10m hr MJ")
+        line = ("202612211700 108 5 1.3 -9 -9.0 -9 1012.3 1018.0 -9 -9.0 0.5 -8.4 71 3.0 "
+                "-9.0 -9.0 -9.0 -9.0 -9.0 -9.0 -9.0 -9 -9 -9 4 2 12 -9 -9 -9 3 1234 0 0")
+        row = main._parse_kma_surface_row("\n".join((header, units, line)))
+        self.assertEqual(row["CT_LOW"], "3")
+        self.assertEqual(row["RN_JUN"], "-9.0")
+        self.assertIsNone(main._parse_kma_surface_row(header.split(" SD")[0] + "\n" + line))
+        self.assertEqual(main._surface_visibility_km(row), 12.34)
+        self.assertEqual(row["GST_WS"], "-9.0")
+        without_visibility = line.replace("3 1234 0 0", "3 -9 0 0")
+        self.assertIsNone(main._surface_visibility_km(
+            main._parse_kma_surface_row("\n".join((header, units, without_visibility)))))
+        self.assertIsNone(main._parse_kma_surface_row(header.replace("RN RN RN RN", "RN RN RN RN RN") + "\n" + line))
 
     def test_json_hourly_observation_requires_named_fields_from_one_record(self):
         row = {"tm": "202612200500", "stn": 108, "wd": 2, "ws": 1.8, "vs": 45, "gst_ws": -9}

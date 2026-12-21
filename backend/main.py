@@ -2511,6 +2511,18 @@ _ASOS_COLUMNS = (
 ).split()
 
 
+# The downloadable ASOS schema includes RN_JUN between RN_DAY and RN_INT.
+# Read the printed column headings instead of assuming a fixed offset for VS.
+_ASOS_COLUMNS_WITH_JUN = [*_ASOS_COLUMNS[:17], "RN_JUN", *_ASOS_COLUMNS[17:]]
+
+
+def _asos_split_header(tokens: List[str]) -> Optional[List[str]]:
+    for columns in (_ASOS_COLUMNS, _ASOS_COLUMNS_WITH_JUN):
+        if tokens[1:len(columns)] == [name.split("_")[0] for name in columns[1:]]:
+            return columns
+    return None
+
+
 def _parse_kma_surface_row(text: str) -> Optional[Dict[str, str]]:
     text = text.lstrip("\ufeff \t\r\n")
     if text.startswith(("{", "[")):
@@ -2534,8 +2546,7 @@ def _parse_kma_surface_row(text: str) -> Optional[Dict[str, str]]:
         if not tokens:
             continue
         if tokens[:4] in (["YYMMDDHHMI", "STN", "WD", "WS"], ["YYYYMMDDHHMI", "STN", "WD", "WS"]):
-            if tokens[4:7] == ["GST"] * 3:
-                header = _ASOS_COLUMNS
+            header = _asos_split_header(tokens)
             continue
         if tokens[:4] == ["TM", "STN", "WD", "WS"] and "GST_WS" in tokens and "VS" in tokens:
             header = tokens
@@ -2692,6 +2703,10 @@ async def fetch_kma_surface_observation(lat: float, lon: float) -> Dict[str, Any
             reason = "surface_gust_unobserved" if missing == ["GST_WS"] else "surface_weather_missing_fields"
             result = _make_weather_unavailable(reason)
             result["missing_fields"] = missing
+            result["surface_format"] = (
+                "json" if response.text.lstrip("\ufeff \t\r\n").startswith(("{", "[")) else
+                "text_with_rn_jun" if "RN_JUN" in row else "text"
+            )
             result["observed_at_kst"] = observed_at_utc.astimezone(KST).isoformat()
             if valid["WS"] and valid["WD"]:
                 distance = haversine_distance_m(RoutePoint(lat=lat, lon=lon),
@@ -3280,6 +3295,7 @@ async def get_kma_status(lat: float = 37.558056, lon: float = 126.708333):
             "reason": surface.get("reason") if not surface_available else None,
             "observed_at_kst": surface.get("observed_at_kst"),
             "missing_fields": surface.get("missing_fields", []),
+            "format": surface.get("surface_format"),
         },
         "upper_air": {
             "configured": bool(_kma_api_key_for("upper_air")),
