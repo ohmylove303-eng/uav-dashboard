@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
     selectionAt, selectionQuery, evaluationBody, matchesEvaluation,
-    verifiedBuilding, selectedSite, displayWeather, formatNumber,
+    verifiedBuilding, selectedSite, displayWeather, formatNumber, stationWindRows,
 } from '../src/selection.js'
 
 test('같은 지점도 새로 선택하면 새 번호를 발급하고 조회와 판정에 같은 번호를 보낸다', () => {
@@ -116,4 +116,22 @@ test('ASOS 결측을 중복 없이 표시하고 관측값을 판정 근거로 �
     assert.equal(shown.asos, true)
     assert.equal(shown.gaps, '시정·돌풍속')
     assert.equal(shown.gust_speed, undefined)
+})
+
+test('같은 시각과 지점의 상층 자료만 참고용으로 표시하고, 결측과 0을 구분한다', () => {
+    const station = { station_id: 102, observed_at_utc: '202612210000', reference_only: true, stale_cache: false }
+    const row = { ...station, height_m: 80, height_field: 'HT', qc: 0, source: 'kma_wind_profiler',
+        wind_speed_mps: 0, wind_direction_deg: 0 }
+    const report = { source: 'backend', wind_profiler_profile: station, profile_layers: [row] }
+    const displayed = stationWindRows(report)
+    assert.equal(displayed.length, 1)
+    assert.equal(displayed[0].wind_speed_mps, 0)
+    assert.equal(displayed[0].pressure_hpa, undefined)
+    assert.match(displayed[0].caption, /2026-12-21 00:00 UTC/)
+    assert.equal(stationWindRows({ selected_layer: row, layer_winds: { '20m': 3 } }).length, 0)
+    for (const bad of [{ height_m: 201 }, { wind_speed_mps: null }, { station_id: 110 },
+        { observed_at_utc: '202612210010' }, { reference_only: false }, { qc: 1 }, { source: 'frontend_reference' }]) {
+        assert.equal(stationWindRows({ ...report, profile_layers: [{ ...row, ...bad }] }).length, 0)
+    }
+    assert.equal(stationWindRows({ ...report, wind_profiler_profile: { ...station, stale_cache: true } }).length, 0)
 })

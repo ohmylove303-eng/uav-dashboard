@@ -86,3 +86,23 @@ export function formatNumber(value, digits = 1) {
     const parsed = Number(value)
     return Number.isFinite(parsed) ? parsed.toFixed(digits) : '—'
 }
+
+export function stationWindRows(evaluation) {
+    if (evaluation?.source !== 'backend' || !Array.isArray(evaluation.profile_layers)) return []
+    return evaluation.profile_layers.filter(row => {
+        const sonde = row?.source === 'kma_radiosonde' && row.height_field === 'GH'
+        const profiler = row?.source === 'kma_wind_profiler' && row.height_field === 'HT' && row.qc === 0
+        if ((!sonde && !profiler) || row.reference_only !== true) return false
+        const station = sonde ? evaluation.upper_air_profile : evaluation.wind_profiler_profile
+        return station?.reference_only === true && station.stale_cache === false
+            && Number.isInteger(row.station_id) && row.station_id === station.station_id
+            && /^\d{12}$/.test(row.observed_at_utc) && row.observed_at_utc === station.observed_at_utc
+            && Number.isFinite(row.height_m) && row.height_m >= 0 && row.height_m <= 200
+            && Number.isFinite(row.wind_speed_mps) && row.wind_speed_mps >= 0
+            && Number.isFinite(row.wind_direction_deg) && row.wind_direction_deg >= 0 && row.wind_direction_deg <= 360
+    }).map(row => {
+        const time = row.observed_at_utc.replace(/^(\d{4})(\d{2})(\d{2})(\d{2})(\d{2})$/, '$1-$2-$3 $4:$5')
+        const kind = row.height_field === 'GH' ? '레윈존데' : '연직바람'
+        return { ...row, caption: kind + ' · ' + (row.station_name || row.station_id) + ' · ' + time + ' UTC' }
+    })
+}

@@ -4042,8 +4042,7 @@
             medianOf,
             isHighConfidenceRenderSource,
             propagateContextBuildingHeights,
-            calculateReferenceAirDensity,
-            buildReferenceProfileLayers,
+            stationWindRows,
             buildFallbackBuildingFeature: appUtilsBuildFallbackBuildingFeature,
             buildFallbackBuildingCollections: appUtilsBuildFallbackBuildingCollections
         } = appUtils;
@@ -7604,10 +7603,7 @@
             const [selectedRouteIdx, setSelectedRouteIdx] = useState(null); // Which route is selected
             const [isWaypointAddMode, setIsWaypointAddMode] = useState(false); // Manual waypoint add mode
 
-            const profileLayers = buildReferenceProfileLayers(evalRes, form?.mission_altitude);
-            const profileLayerSourceLabel = Array.isArray(evalRes?.profile_layers) && evalRes.profile_layers.length > 0
-                ? '백엔드 다층 프로파일'
-                : '프론트 참고 보간';
+            const profileLayers = stationWindRows(evalRes);
             const currentEvaluationPayload = buildEvaluationPayload();
             const assessed = evaluatedMeasurements(evalRes, lastSelectionMetaRef.current?.selection_id, bldg);
             const operationalStageState = buildOperationalStageState({
@@ -8958,89 +8954,25 @@
                                             )}
                                         </div>
 
-                                        {String(evalRes.profile_source || '').startsWith('kma_') && evalRes.selected_layer && (
-                                            <div className="bg-cyan-950/30 p-5 rounded-xl border border-cyan-800/60">
-                                                <h3 className="font-bold text-white mb-3">🛰️ KMA 상층기상 추가 보강</h3>
-                                                <div className="text-xs text-cyan-100/80 mb-3">
-                                                    서버가 확인한 고도별 기상 관측자료입니다.
-                                                </div>
-                                                <div className="grid grid-cols-2 md:grid-cols-4 gap-3 text-sm">
-                                                    <div className="bg-slate-900/70 rounded p-3">
-                                                        <div className="text-slate-400 text-xs">프로파일 소스</div>
-                                                        <div className="text-white font-bold">{evalRes.profile_source}</div>
-                                                    </div>
-                                                    <div className="bg-slate-900/70 rounded p-3">
-                                                        <div className="text-slate-400 text-xs">관측소</div>
-                                                        <div className="text-white font-bold">{evalRes.upper_air_profile?.station_name || '-'} ({evalRes.upper_air_profile?.station_id || '-'})</div>
-                                                    </div>
-                                                    <div className="bg-slate-900/70 rounded p-3">
-                                                        <div className="text-slate-400 text-xs">WindProfiler</div>
-                                                        <div className="text-white font-bold text-xs">{evalRes.wind_profiler_profile?.station_name ? `${evalRes.wind_profiler_profile.station_name} (${evalRes.wind_profiler_profile.station_id})` : '미적용'}</div>
-                                                    </div>
-                                                    <div className="bg-slate-900/70 rounded p-3">
-                                                        <div className="text-slate-400 text-xs">선택 고도층</div>
-                                                        <div className="text-white font-bold">{Number(evalRes.selected_layer.height_m).toFixed(1)}m</div>
-                                                    </div>
-                                                    <div className="bg-slate-900/70 rounded p-3">
-                                                        <div className="text-slate-400 text-xs">공기 밀도</div>
-                                                        <div className="text-white font-bold">{Number(evalRes.selected_layer.density || 0).toFixed(3)} kg/m³</div>
-                                                    </div>
-                                                    <div className="bg-slate-900/70 rounded p-3">
-                                                        <div className="text-slate-400 text-xs">지상풍 유지</div>
-                                                        <div className="text-white font-bold">{Number(evalRes.weather?.wind_speed_surface || evalRes.weather?.wind_speed || 0).toFixed(1)} m/s</div>
-                                                    </div>
-                                                    <div className="bg-slate-900/70 rounded p-3">
-                                                        <div className="text-slate-400 text-xs">KMA 상층풍</div>
-                                                        <div className="text-white font-bold">{Number(evalRes.selected_layer.wind_speed_mps || 0).toFixed(1)} m/s</div>
-                                                    </div>
-                                                    <div className="bg-slate-900/70 rounded p-3">
-                                                        <div className="text-slate-400 text-xs">KMA 풍향</div>
-                                                        <div className="text-white font-bold">{Number(evalRes.selected_layer.wind_direction_deg || 0).toFixed(0)}°</div>
-                                                    </div>
-                                                    <div className="bg-slate-900/70 rounded p-3">
-                                                        <div className="text-slate-400 text-xs">관측시각 UTC</div>
-                                                        <div className="text-white font-bold text-xs">{evalRes.upper_air_profile?.observed_at_utc || '-'}</div>
-                                                    </div>
-                                                </div>
-                                                {profileLayers.length > 0 && (
-                                                    <div className="mt-4">
-                                                        <div className="flex items-center justify-between mb-2">
-                                                            <div className="text-white font-semibold">0~200m / 5m 수직 프로파일</div>
-                                                            <div className="text-xs text-cyan-100/70">{profileLayerSourceLabel} · 임무고도 판단은 기존 선택 고도층을 유지하고, 아래는 참고용 다층 프로파일입니다.</div>
+                                        <div className="bg-slate-800/80 p-4 rounded-xl border border-slate-700 text-sm text-slate-300">
+                                            <h3 className="font-bold text-white mb-2">관측소 높이별 풍속 · 참고용</h3>
+                                            {profileLayers.length ? <>
+                                                <p>각 관측소가 보고한 높이입니다. 선택 지점의 비행 고도 판정에는 쓰지 않습니다.</p>
+                                                <div className="mt-3 max-h-56 overflow-auto">
+                                                    {profileLayers.map((row, idx) => (
+                                                        <div key={idx} className="py-2 border-t border-slate-700">
+                                                            <div className="text-xs">{row.caption}</div>
+                                                            <div className="text-white">{row.height_field} {row.height_m} m · {row.wind_speed_mps.toFixed(1)} m/s · {row.wind_direction_deg.toFixed(0)}°</div>
+                                                            {row.height_field === 'GH' && (
+                                                                <div className="text-xs">
+                                                                    기압 {Number.isFinite(row.pressure_hpa) ? row.pressure_hpa + ' hPa' : '미확인'} · 기온 {Number.isFinite(row.temperature_c) ? row.temperature_c + ' °C' : '미확인'}
+                                                                </div>
+                                                            )}
                                                         </div>
-                                                        <div className="max-h-56 overflow-auto rounded-lg border border-cyan-900/50 bg-slate-950/40">
-                                                            <div className="grid grid-cols-[60px_80px_80px_90px_90px_90px] gap-2 px-3 py-2 text-[11px] uppercase tracking-wide text-slate-400 border-b border-slate-800 sticky top-0 bg-slate-950/95 backdrop-blur">
-                                                                <div>고도</div>
-                                                                <div>풍속</div>
-                                                                <div>풍향</div>
-                                                                <div>기압</div>
-                                                                <div>기온</div>
-                                                                <div>밀도</div>
-                                                            </div>
-                                                            {profileLayers.map((layer, idx) => {
-                                                                const isSelectedBand = Math.abs(Number(layer.height_m || 0) - Number(evalRes.selected_layer?.height_m || -9999)) < 3;
-                                                                return (
-                                                                    <div key={`profile-${idx}`} className={`grid grid-cols-[60px_80px_80px_90px_90px_90px] gap-2 px-3 py-2 text-xs border-b border-slate-900/70 ${isSelectedBand ? 'bg-cyan-900/20' : 'bg-transparent'}`}>
-                                                                        <div className={`font-semibold ${isSelectedBand ? 'text-cyan-300' : 'text-white'}`}>{Number(layer.height_m || 0).toFixed(0)}m</div>
-                                                                        <div className="text-white">{Number(layer.wind_speed_mps || 0).toFixed(1)} m/s</div>
-                                                                        <div className="text-white">{Number(layer.wind_direction_deg || 0).toFixed(0)}°</div>
-                                                                        <div className="text-slate-300">{Number(layer.pressure_hpa || 0).toFixed(1)}</div>
-                                                                        <div className="text-slate-300">{Number(layer.temperature_c || 0).toFixed(1)}°C</div>
-                                                                        <div className="text-slate-300">{Number(layer.density || 0).toFixed(3)}</div>
-                                                                    </div>
-                                                                );
-                                                            })}
-                                                        </div>
-                                                    </div>
-                                                )}
-                                            </div>
-                                        )}
-
-                                        {evalRes.profile_source === 'surface_only' && (
-                                            <div className="bg-slate-800/80 p-4 rounded-xl border border-slate-700 text-sm text-slate-300">
-                                                이번 판정에는 기상청 상층 관측자료가 적용되지 않았습니다.
-                                            </div>
-                                        )}
+                                                    ))}
+                                                </div>
+                                            </> : <p>0~200m 구간의 관측소 풍속 자료가 없습니다.</p>}
+                                        </div>
 
                                         <div className="bg-surface p-5 rounded-xl border border-gray-700">
                                             <h3 className="font-bold text-white mb-3">📝 상세 판정 사유서</h3>

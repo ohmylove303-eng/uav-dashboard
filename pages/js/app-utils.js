@@ -1128,58 +1128,25 @@
         return features;
     };
 
-    const calculateReferenceAirDensity = (pressureHpa, temperatureC) => {
-        const pressurePa = Number(pressureHpa || 1013.25) * 100.0;
-        const temperatureK = Number(temperatureC || 15) + 273.15;
-        if (!Number.isFinite(pressurePa) || !Number.isFinite(temperatureK) || temperatureK <= 0) return 1.225;
-        return Number((pressurePa / (287.05 * temperatureK)).toFixed(3));
-    };
-
-    const buildReferenceProfileLayers = (evalRes, missionAltitude) => {
-        if (!evalRes) return [];
-        if (Array.isArray(evalRes.profile_layers) && evalRes.profile_layers.length > 0) return evalRes.profile_layers;
-        const selected = evalRes.selected_layer;
-        const weather = evalRes.weather || {};
-        if (!selected) return [];
-
-        const selectedHeight = Math.max(Number(selected.height_m || 0), Number(missionAltitude || 0), 30);
-        const surfaceWind = Number(weather.wind_speed_surface ?? weather.wind_speed ?? selected.wind_speed_mps ?? 0);
-        const surfaceDir = Number(weather.wind_direction_surface ?? weather.wind_direction ?? selected.wind_direction_deg ?? 0);
-        const surfaceTemp = Number(weather.temperature ?? selected.temperature_c ?? 15);
-        const surfaceDew = Number(weather.dew_point ?? selected.dew_point_c ?? Math.max(surfaceTemp - 3, -20));
-        const surfacePressure = 1013.25;
-
-        const layers = [];
-        for (let altitude = 0; altitude <= 200; altitude += 5) {
-            const ratio = Math.min(1, altitude / selectedHeight);
-            let pressure = surfacePressure + (Number(selected.pressure_hpa || surfacePressure) - surfacePressure) * ratio;
-            let temperature = surfaceTemp + (Number(selected.temperature_c ?? surfaceTemp) - surfaceTemp) * ratio;
-            let dewPoint = surfaceDew + (Number(selected.dew_point_c ?? surfaceDew) - surfaceDew) * ratio;
-            let windDirection = surfaceDir + (Number(selected.wind_direction_deg ?? surfaceDir) - surfaceDir) * ratio;
-            let windSpeed = surfaceWind + (Number(selected.wind_speed_mps ?? surfaceWind) - surfaceWind) * ratio;
-
-            if (altitude > selectedHeight) {
-                const over = altitude - selectedHeight;
-                pressure = Number(selected.pressure_hpa || pressure) - over * 0.12;
-                temperature = Number(selected.temperature_c ?? temperature) - over * 0.006;
-                dewPoint = Number(selected.dew_point_c ?? dewPoint) - over * 0.003;
-                windDirection = Number(selected.wind_direction_deg ?? windDirection);
-                windSpeed = Math.max(0, Number(selected.wind_speed_mps ?? windSpeed) * (1 + Math.min(over, 80) * 0.0025));
-            }
-
-            layers.push({
-                height_m: altitude,
-                pressure_hpa: Number(pressure.toFixed(1)),
-                temperature_c: Number(temperature.toFixed(1)),
-                dew_point_c: Number(dewPoint.toFixed(1)),
-                wind_direction_deg: Number(windDirection.toFixed(1)),
-                wind_speed_mps: Number(windSpeed.toFixed(2)),
-                density: calculateReferenceAirDensity(pressure, temperature),
-                source: 'frontend_reference'
-            });
-        }
-        return layers;
-    };
+    function stationWindRows(evaluation) {
+        if (evaluation?.source !== 'backend' || !Array.isArray(evaluation.profile_layers)) return []
+        return evaluation.profile_layers.filter(row => {
+            const sonde = row?.source === 'kma_radiosonde' && row.height_field === 'GH'
+            const profiler = row?.source === 'kma_wind_profiler' && row.height_field === 'HT' && row.qc === 0
+            if ((!sonde && !profiler) || row.reference_only !== true) return false
+            const station = sonde ? evaluation.upper_air_profile : evaluation.wind_profiler_profile
+            return station?.reference_only === true && station.stale_cache === false
+                && Number.isInteger(row.station_id) && row.station_id === station.station_id
+                && /^\d{12}$/.test(row.observed_at_utc) && row.observed_at_utc === station.observed_at_utc
+                && Number.isFinite(row.height_m) && row.height_m >= 0 && row.height_m <= 200
+                && Number.isFinite(row.wind_speed_mps) && row.wind_speed_mps >= 0
+                && Number.isFinite(row.wind_direction_deg) && row.wind_direction_deg >= 0 && row.wind_direction_deg <= 360
+        }).map(row => {
+            const time = row.observed_at_utc.replace(/^(\d{4})(\d{2})(\d{2})(\d{2})(\d{2})$/, '$1-$2-$3 $4:$5')
+            const kind = row.height_field === 'GH' ? '레윈존데' : '연직바람'
+            return { ...row, caption: kind + ' · ' + (row.station_name || row.station_id) + ' · ' + time + ' UTC' }
+        })
+    }
 
     const metersToLatLonOffset = (lat, lon, eastMeters, northMeters) => {
         const latRad = Number(lat) * Math.PI / 180;
@@ -1389,8 +1356,7 @@
         medianOf,
         isHighConfidenceRenderSource,
         propagateContextBuildingHeights,
-        calculateReferenceAirDensity,
-        buildReferenceProfileLayers
+        stationWindRows
     };
     window.formatNumber = formatNumber;
 })();

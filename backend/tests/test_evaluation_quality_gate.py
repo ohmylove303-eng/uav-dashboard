@@ -1,4 +1,5 @@
 from pathlib import Path
+from datetime import datetime, timezone
 import sys
 import unittest
 from unittest.mock import AsyncMock, patch
@@ -97,13 +98,13 @@ class EvaluationQualityGateTests(unittest.TestCase):
             selection_id=SELECTION_ID,
         )
 
-    def official_response(self):
+    def official_response(self, *, upper=None, profiler=None):
         with (
             patch.object(main, "_lookup_building_selection", AsyncMock(return_value=server_building())),
             patch.object(main, "fetch_weather_safe", AsyncMock(return_value=dict(self.authoritative_weather))),
             patch.object(main, "fetch_kp_index_safe", AsyncMock(return_value=3.0)),
-            patch.object(main, "fetch_kma_upper_air_profile_safe", AsyncMock(return_value=None)),
-            patch.object(main, "fetch_kma_wind_profiler_profile_safe", AsyncMock(return_value=None)),
+            patch.object(main, "fetch_kma_upper_air_profile_safe", AsyncMock(return_value=upper)),
+            patch.object(main, "fetch_kma_wind_profiler_profile_safe", AsyncMock(return_value=profiler)),
             patch.object(main, "fetch_road_width_evidence", AsyncMock(return_value=self.base_payload["road_evidence"])),
             patch.object(main, "fetch_canyon_width_evidence", AsyncMock(return_value=self.base_payload["canyon_evidence"])),
         ):
@@ -120,6 +121,50 @@ class EvaluationQualityGateTests(unittest.TestCase):
         self.assertEqual(payload["urban_factors"]["official_road_right_of_way_width_m"], 49.7)
         self.assertEqual(payload["selection_id"], SELECTION_ID)
         self.assertIsInstance(payload["correlation_id"], str)
+
+    def test_surface_alone_never_creates_altitude_observations(self):
+        result = self.official_response().json()
+        self.assertEqual(result["profile_layers"], [])
+        self.assertIsNone(result["selected_layer"])
+
+    def test_profile_is_station_reference_only_and_never_changes_surface_receipt(self):
+        cycle = datetime.now(timezone.utc).strftime("%Y%m%d%H%M")
+        rows = main.parse_kma_wind_profiler_text(f"{cycle} 102 80 350 9 1 2 3 0", cycle=cycle)
+        profiler = dict(station_id=102, station_name="test", mode="L",
+                        observed_at_utc=cycle, layers=rows[102], stale_cache=False)
+        result = self.official_response(profiler=profiler).json()
+        self.assertTrue(result["weather_evidence"]["authoritative"])
+        for field in ("wind_speed", "gust_speed", "wind_direction"):
+            self.assertEqual(result["weather"][field], self.authoritative_weather[field])
+        self.assertEqual(result["weather_source_chain"], self.authoritative_weather["source_chain"])
+        self.assertIsNone(result["selected_layer"])
+        self.assertEqual(len(result["profile_layers"]), 1)
+        layer = result["profile_layers"][0]
+        self.assertEqual((layer["height_m"], layer["wind_speed_mps"]), (80, 9))
+        self.assertTrue(layer["reference_only"])
+        self.assertEqual(layer["station_id"], 102)
+        self.assertIsNone(layer.get("density"))
+        self.assertIsNone(layer.get("pressure_hpa"))
+        for change in ({"stale_cache": True}, {"observed_at_utc": "199902010000"},
+                       {"observed_at_utc": "bad"}, {"observed_at_utc": "299902010000"}):
+            rejected = self.official_response(profiler={**profiler, **change}).json()
+            self.assertEqual(rejected["profile_layers"], [])
+            self.assertIsNone(rejected["selected_layer"])
+
+    def test_invalid_vertical_rows_do_not_shift_columns_or_cross_observations(self):
+        cycle = "202612210000"
+        upper = f"{cycle} 47102 990 42 10 8 350 0 Y"
+        rows = [upper, upper.replace("47102", "47103"), upper.replace(cycle, "202612210100"),
+                upper.replace("990", "NaN"), upper.replace("42", "bad 10"),
+                upper.replace("350", "361"), upper.replace("350", "-9"), upper.replace("0 Y", "-9 Y")]
+        parsed = main.parse_kma_upper_air_text("\n".join(rows), cycle=cycle, station_id=47102)
+        self.assertEqual([(row["height_m"], row["wind_speed_mps"]) for row in parsed], [(42, 0)])
+        wind = f"{cycle} 102 130 0 8 1 2 3 0"
+        rows = [wind, wind.replace("130", "130 bad"), wind.replace("130", "inf"),
+                wind.replace("130 0 8", "130 -9 8"), wind.replace("130 0 8", "130 0 -9"),
+                wind.replace(cycle, "202612210100"), wind[:-1]+"9", wind.replace("102", "nan")]
+        profiles = main.parse_kma_wind_profiler_text("\n".join(rows), cycle=cycle)
+        self.assertEqual([row["height_m"] for row in profiles[102]], [130])
 
     def test_official_road_right_of_way_without_a_verified_facade_gap_forces_hold(self):
         payload = dict(self.base_payload)

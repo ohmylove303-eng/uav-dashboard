@@ -13,7 +13,7 @@ import { getStatusColor, getStatusEmoji } from './status'
 import { judgmentKo, labelKo, reasonKo } from './korean'
 import {
     selectionAt, selectionQuery, evaluationBody, matchesEvaluation,
-    selectedSite, displayWeather, formatNumber
+    selectedSite, displayWeather, formatNumber, stationWindRows
 } from './selection'
 import './App.css'
 
@@ -107,36 +107,6 @@ function WeatherPanel({ weather }) {
                 </>}
         </div>
     )
-}
-
-function getLayerWindItems(evaluation) {
-    if (evaluation?.weather_evidence?.authoritative !== true) return []
-
-    if (Array.isArray(evaluation.profile_layers) && evaluation.profile_layers.length) {
-        return evaluation.profile_layers.map(layer => ({
-            altitude: `${formatNumber(layer.height_m, 0)}m`,
-            speed: `${formatNumber(layer.wind_speed_mps)} m/s`,
-            density: layer.density ? `공기 밀도 ${formatNumber(layer.density, 3)}` : null
-        }))
-    }
-
-    if (evaluation.layer_winds) {
-        return Object.entries(evaluation.layer_winds).map(([altitude, speed]) => ({
-            altitude,
-            speed: `${formatNumber(speed)} m/s`,
-            density: null
-        }))
-    }
-
-    if (evaluation.selected_layer) {
-        return [{
-            altitude: `${formatNumber(evaluation.selected_layer.height_m, 0)}m`,
-            speed: `${formatNumber(evaluation.selected_layer.wind_speed_mps)} m/s`,
-            density: evaluation.selected_layer.density ? `공기 밀도 ${formatNumber(evaluation.selected_layer.density, 3)}` : null
-        }]
-    }
-
-    return []
 }
 
 function App() {
@@ -295,7 +265,7 @@ function App() {
     const height = site?.height_m
     const buildingReason = evaluation ? evaluation.building_selection?.reason : buildingInfo?.reason
     const gap = evaluation?.canyon_evidence?.official_available ? evaluation.canyon_evidence.facade_gap_m : null
-    const layerWindItems = getLayerWindItems(evaluation)
+    const layerWindItems = stationWindRows(evaluation)
     const droneJudgments = evaluation ? [[formData.drone_model, evaluation.final_judgment]] : []
     const displayJudgment = evaluation?.final_judgment
     const selectedSpec = evaluation?.drone_spec || DRONE_SPECS[formData.drone_model]
@@ -575,19 +545,20 @@ function App() {
                                 </div>
 
                                 <div className="layer-wind-panel">
-                                    <h3>📈 고도별 풍속</h3>
-                                    {layerWindItems.length ? (
+                                    <h3>관측소 높이별 풍속 · 참고용</h3>
+                                    {layerWindItems.length ? <>
+                                        <p>각 관측소가 보고한 높이입니다. 선택 지점의 비행 고도 판정에는 쓰지 않습니다.</p>
                                         <div className="layer-wind-grid">
                                             {layerWindItems.map((layer, idx) => (
-                                                <div key={`${layer.altitude}-${idx}`} className="layer-item">
-                                                    <span className="layer-alt">{layer.altitude}</span>
-                                                    <span className="layer-speed">{layer.speed}</span>
-                                                    {layer.density && <span className="layer-density">{layer.density}</span>}
+                                                <div key={idx} className="layer-item">
+                                                    <span className="layer-alt">{layer.height_field} {layer.height_m} m</span>
+                                                    <span className="layer-speed">{formatNumber(layer.wind_speed_mps)} m/s · {formatNumber(layer.wind_direction_deg, 0)}°</span>
+                                                    <span className="layer-density">{layer.caption}</span>
                                                 </div>
                                             ))}
                                         </div>
-                                    ) : (
-                                        <p className="empty-state">고도별 풍속 자료 없음</p>
+                                    </> : (
+                                        <p className="empty-state">0~200m 구간의 관측소 풍속 자료가 없습니다.</p>
                                     )}
                                 </div>
 

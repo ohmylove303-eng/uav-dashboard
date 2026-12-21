@@ -1,3 +1,4 @@
+from datetime import datetime, timezone
 from pathlib import Path
 import sys
 import unittest
@@ -164,7 +165,7 @@ class OfficialGisReadinessTests(unittest.TestCase):
                 AsyncMock(return_value={
                     "station_id": 47102,
                     "station_name": "upper-air-station",
-                    "observed_at_utc": "202608160000",
+                    "observed_at_utc": datetime.now(timezone.utc).strftime("%Y%m%d%H%M"),
                     "layers": [{"height_m": 200}],
                     "stale_cache": False,
                 }),

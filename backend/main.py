@@ -708,11 +708,7 @@ def _attach_weather_provenance(
         else:
             source_chain = ["open_meteo_surface"]
 
-    if upper_air and "kma_radiosonde" not in source_chain:
-        source_chain.append("kma_radiosonde")
-    if wind_profiler and "kma_wind_profiler" not in source_chain:
-        source_chain.append("kma_wind_profiler")
-
+    # A separate station profile cannot change the source chain bound to the surface receipt.
     payload["source_chain"] = _normalize_source_chain(source_chain)
     payload["profile_source"] = _weather_profile_source(upper_air, wind_profiler)
     payload["stale_cache"] = bool(payload.get("stale_cache", False))
@@ -2784,183 +2780,98 @@ def latest_wind_profiler_cycles(now_utc: Optional[datetime] = None, limit: int =
         cursor -= timedelta(minutes=10)
     return cycles
 
-def parse_kma_upper_air_text(text: str) -> List[Dict]:
-    rows: List[Dict] = []
-    for raw_line in text.splitlines():
-        line = raw_line.strip()
-        if not line or line.startswith("#"):
-            continue
+def _profile_numbers(tokens: List[str], length: int) -> Optional[List[float]]:
+    if len(tokens) != length:
+        return None
+    try:
+        values = [float(token) for token in tokens]
+    except ValueError:
+        return None
+    return values if all(math.isfinite(value) for value in values) else None
+
+
+def parse_kma_upper_air_text(text: str, *, cycle: str, station_id: int) -> List[Dict]:
+    rows = []
+    for line in text.splitlines():
         tokens = line.split()
-        numeric_values = []
-        for token in tokens:
-            try:
-                numeric_values.append(float(token))
-            except ValueError:
-                continue
-        if len(numeric_values) < 8:
+        if len(tokens) != 9 or tokens[:2] != [cycle, str(station_id)]:
             continue
-        # KMA upp_temp rows are:
-        # YYMMDDHHMI STN PA GH TA TD WD WS FLAG
-        pa, gh, ta, td, wd, ws = numeric_values[2:8]
-        if pa <= 0 or gh < 0 or ta < -100 or wd < -100 or ws < -100:
+        # TEMP: TM STN PA GH TA TD WD WS FLAG. Do not shift past an invalid field.
+        values = _profile_numbers(tokens[2:8], 6)
+        if not values:
+            continue
+        pa, gh, ta, td, wd, ws = values
+        if not (0 < pa <= 1100 and gh >= 0 and -100 < ta < 70 and 0 <= wd <= 360 and ws >= 0):
             continue
         rows.append({
-            "pressure_hpa": pa,
-            "height_m": gh,
-            "temperature_c": ta,
-            "dew_point_c": td,
-            "wind_direction_deg": wd,
-            "wind_speed_mps": ws
+            "pressure_hpa": pa, "height_m": gh, "temperature_c": ta,
+            "dew_point_c": td if -100 < td <= ta else None,
+            "wind_direction_deg": wd, "wind_speed_mps": ws,
         })
-    rows.sort(key=lambda item: item["height_m"])
-    return rows
+    return sorted(rows, key=lambda row: row["height_m"])
 
 
-def parse_kma_wind_profiler_text(text: str) -> Dict[int, List[Dict]]:
+def parse_kma_wind_profiler_text(text: str, *, cycle: str) -> Dict[int, List[Dict]]:
     grouped_rows: Dict[int, List[Dict]] = {}
-    for raw_line in text.splitlines():
-        line = raw_line.strip()
-        if not line or line.startswith("#"):
-            continue
+    for line in text.splitlines():
         tokens = line.split()
-        numeric_values = []
-        for token in tokens:
-            try:
-                numeric_values.append(float(token))
-            except ValueError:
-                continue
-        # TM STN HT WD WS U V W QC
-        if len(numeric_values) < 9:
+        if len(tokens) != 9 or tokens[0] != cycle or not tokens[1].isascii() or not tokens[1].isdigit():
             continue
-        stn = int(numeric_values[1])
-        ht, wd, ws, u, v, w, qc = numeric_values[2:9]
-        if ht < 0 or ht > WIND_PROFILER_MAX_ALT_M or wd < -100 or ws < -100:
+        values = _profile_numbers(tokens[2:], 7)
+        if not values:
+            continue
+        stn = int(tokens[1])
+        ht, wd, ws, u, v, w, qc = values
+        if not (stn > 0 and 0 <= ht <= WIND_PROFILER_MAX_ALT_M and 0 <= wd <= 360 and ws >= 0 and qc == 0):
             continue
         grouped_rows.setdefault(stn, []).append({
-            "height_m": ht,
-            "wind_direction_deg": wd,
-            "wind_speed_mps": ws,
-            "u_component": u,
-            "v_component": v,
-            "w_component": w,
-            "qc": qc,
+            "height_m": ht, "wind_direction_deg": wd, "wind_speed_mps": ws,
+            "u_component": u, "v_component": v, "w_component": w, "qc": qc,
         })
-
-    for stn_rows in grouped_rows.values():
-        stn_rows.sort(key=lambda item: item["height_m"])
+    for rows in grouped_rows.values():
+        rows.sort(key=lambda row: row["height_m"])
     return grouped_rows
 
-def interpolate_profile_layer(profile: List[Dict], mission_altitude: float) -> Optional[Dict]:
-    if not profile:
+
+def _recent_station_profile(profile: Optional[Dict], ttl: float) -> Optional[Dict]:
+    if not profile or profile.get("stale_cache") or not profile.get("layers") or not profile.get("station_id"):
         return None
-    mission_altitude = max(0.0, mission_altitude)
-    lower = profile[0]
-    upper = profile[-1]
-    for row in profile:
-        if row["height_m"] <= mission_altitude:
-            lower = row
-        if row["height_m"] >= mission_altitude:
-            upper = row
-            break
-    if lower["height_m"] == upper["height_m"]:
-        return dict(lower)
-    span = upper["height_m"] - lower["height_m"]
-    if span <= 0:
-        return dict(lower)
-    ratio = (mission_altitude - lower["height_m"]) / span
-    layer = {"height_m": mission_altitude}
-    for key in ["pressure_hpa", "temperature_c", "dew_point_c", "wind_direction_deg", "wind_speed_mps"]:
-        lower_value = lower.get(key)
-        upper_value = upper.get(key)
-        if lower_value is None and upper_value is None:
+    try:
+        cycle = profile["observed_at_utc"]
+        if len(cycle) != 12 or not cycle.isdigit():
+            return None
+        observed = datetime.strptime(cycle, "%Y%m%d%H%M").replace(tzinfo=timezone.utc)
+    except (KeyError, ValueError, TypeError):
+        return None
+    age = (datetime.now(timezone.utc) - observed).total_seconds()
+    return profile if 0 <= age <= ttl else None
+
+
+def build_profile_layers(upper_air: Optional[Dict], wind_profiler: Optional[Dict]) -> List[Dict]:
+    """Keep GH and HT in their station frames. Neither establishes height above the selected site."""
+    layers = []
+    for profile, source, field in (
+        (upper_air, "kma_radiosonde", "GH"),
+        (wind_profiler, "kma_wind_profiler", "HT"),
+    ):
+        if not profile:
             continue
-        if lower_value is None:
-            layer[key] = upper_value
-        elif upper_value is None:
-            layer[key] = lower_value
-        else:
-            layer[key] = lower_value + (upper_value - lower_value) * ratio
-    return layer
-
-
-def build_surface_anchor(weather: Dict) -> Dict:
-    surface_temp = float(weather.get("temperature", 20.0))
-    surface_dew = float(weather.get("dew_point", max(surface_temp - 3.0, -20.0)))
-    return {
-        "pressure_hpa": 1013.25,
-        "height_m": 0.0,
-        "temperature_c": surface_temp,
-        "dew_point_c": surface_dew,
-        "wind_direction_deg": float(weather.get("wind_direction_surface", weather.get("wind_direction", 0.0))),
-        "wind_speed_mps": float(weather.get("wind_speed_surface", weather.get("wind_speed", 0.0))),
-    }
-
-
-def build_synthetic_profile_layer(weather: Dict, altitude_m: float) -> Dict:
-    surface = build_surface_anchor(weather)
-    pressure_hpa = surface["pressure_hpa"] * math.exp(-altitude_m / 8434.5)
-    temperature_c = surface["temperature_c"] - 0.0065 * altitude_m
-    dew_point_c = surface["dew_point_c"] - 0.002 * altitude_m
-    wind_speed_mps = max(0.0, surface["wind_speed_mps"] * (1.0 + min(altitude_m, 200.0) * 0.003))
-    return {
-        "pressure_hpa": pressure_hpa,
-        "height_m": altitude_m,
-        "temperature_c": temperature_c,
-        "dew_point_c": dew_point_c,
-        "wind_direction_deg": surface["wind_direction_deg"],
-        "wind_speed_mps": wind_speed_mps,
-    }
-
-
-def build_profile_layers(
-    weather: Dict,
-    upper_air: Optional[Dict],
-    wind_profiler: Optional[Dict],
-    altitude_max_m: int = 200,
-    step_m: int = 5
-) -> List[Dict]:
-    layers: List[Dict] = []
-    upper_profile = None
-    if upper_air and upper_air.get("layers"):
-        upper_profile = [build_surface_anchor(weather)] + list(upper_air["layers"])
-        upper_profile.sort(key=lambda item: item["height_m"])
-
-    profiler_profile = wind_profiler["layers"] if wind_profiler and wind_profiler.get("layers") else None
-
-    for altitude in range(0, altitude_max_m + 1, step_m):
-        if upper_profile:
-            layer = interpolate_profile_layer(upper_profile, float(altitude))
-        else:
-            layer = build_synthetic_profile_layer(weather, float(altitude))
-
-        if not layer:
-            layer = build_synthetic_profile_layer(weather, float(altitude))
-
-        if profiler_profile:
-            profiler_layer = interpolate_profile_layer(profiler_profile, float(altitude))
-            if profiler_layer:
-                layer["wind_speed_mps"] = profiler_layer["wind_speed_mps"]
-                layer["wind_direction_deg"] = profiler_layer["wind_direction_deg"]
-
-        density = calculate_air_density(layer["pressure_hpa"], layer["temperature_c"])
-        layers.append({
-            "height_m": round(layer["height_m"], 1),
-            "pressure_hpa": round(layer["pressure_hpa"], 1),
-            "temperature_c": round(layer["temperature_c"], 1),
-            "dew_point_c": round(layer["dew_point_c"], 1),
-            "wind_direction_deg": round(layer["wind_direction_deg"], 1),
-            "wind_speed_mps": round(layer["wind_speed_mps"], 2),
-            "density": density
-        })
-
+        for row in profile["layers"]:
+            if not 0 <= row["height_m"] <= 200:
+                continue
+            layers.append({
+                **row, "source": source, "height_field": field, "reference_only": True,
+                "station_id": profile["station_id"], "station_name": profile.get("station_name"),
+                "observed_at_utc": profile["observed_at_utc"],
+            })
     return layers
 
-def calculate_air_density(pressure_hpa: float, temperature_c: float) -> float:
-    pressure_pa = pressure_hpa * 100.0
-    temperature_k = temperature_c + 273.15
-    if temperature_k <= 0:
-        return 1.225
-    return round(pressure_pa / (287.05 * temperature_k), 3)
+
+def _profile_summary(profile: Optional[Dict]) -> Optional[Dict]:
+    if not profile:
+        return None
+    return {**{key: value for key, value in profile.items() if key != "layers"},
+            "layer_count": len(profile["layers"]), "reference_only": True}
 
 
 async def fetch_wis2_station_metadata(stn: int) -> Optional[Dict[str, Any]]:
@@ -3021,7 +2932,7 @@ async def fetch_kma_upper_air_profile(lat: float, lon: float) -> Optional[Dict]:
                     response = await client.get(url, params=params)
                     if response.status_code != 200:
                         continue
-                    rows = parse_kma_upper_air_text(response.text)
+                    rows = parse_kma_upper_air_text(response.text, cycle=cycle, station_id=station["id"])
                     if rows:
                         result = {
                             "station_id": station["id"],
@@ -3066,7 +2977,7 @@ async def fetch_kma_wind_profiler_profile(lat: float, lon: float, mode: str = WI
                 response = await client.get(url, params=params)
                 if response.status_code != 200:
                     continue
-                grouped_rows = parse_kma_wind_profiler_text(response.text)
+                grouped_rows = parse_kma_wind_profiler_text(response.text, cycle=cycle)
                 if not grouped_rows:
                     continue
             except Exception:
@@ -3271,14 +3182,16 @@ async def get_kma_status(lat: float = 37.558056, lon: float = 126.708333):
         fetch_kma_wind_profiler_profile_safe(lat, lon),
     )
     surface_available = bool(surface.get("available") and surface.get("authoritative"))
-    upper_air_available = bool(upper_air and not upper_air.get("stale_cache"))
-    wind_profiler_available = bool(wind_profiler and not wind_profiler.get("stale_cache"))
-    authoritative_available = surface_available and upper_air_available and wind_profiler_available
-
+    upper_air = _recent_station_profile(upper_air, UPPER_AIR_STALE_TTL_S)
+    wind_profiler = _recent_station_profile(wind_profiler, WIND_PROFILER_STALE_TTL_S)
+    upper_air_available = bool(upper_air)
+    wind_profiler_available = bool(wind_profiler)
+    # Provider availability cannot establish a site-relative vertical profile.
     result = {
         "configured": any(bool(_kma_api_key_for(capability)) for capability in KMA_CREDENTIAL_ENV_BY_CAPABILITY),
-        "available": authoritative_available,
-        "authoritative_flight_weather_available": authoritative_available,
+        "available": False,
+        "authoritative_flight_weather_available": False,
+        "providers_available": surface_available and upper_air_available and wind_profiler_available,
         "reason": (
             surface.get("reason")
             if not surface_available
@@ -3286,7 +3199,7 @@ async def get_kma_status(lat: float = 37.558056, lon: float = 126.708333):
             if not wind_profiler_available
             else "upper_air_profile_unavailable"
             if not upper_air_available
-            else None
+            else "site_altitude_profile_unverified"
         ),
         "surface": {
             "configured": bool(_kma_api_key_for("surface")),
@@ -3384,13 +3297,9 @@ async def get_weather_api(
         fetch_kma_upper_air_profile_safe(lat, lon),
         fetch_kma_wind_profiler_profile_safe(lat, lon)
     )
-    source_suffixes = []
-    if w.get("stale_cache"):
-        source_suffixes.append("stale_surface_cache")
-    if upper_air and upper_air.get("stale_cache"):
-        source_suffixes.append("stale_upper_air_cache")
-    if wind_profiler and wind_profiler.get("stale_cache"):
-        source_suffixes.append("stale_wind_profiler_cache")
+    upper_air = _recent_station_profile(upper_air, UPPER_AIR_STALE_TTL_S)
+    wind_profiler = _recent_station_profile(wind_profiler, WIND_PROFILER_STALE_TTL_S)
+    source_suffixes = ["stale_surface_cache"] if w.get("stale_cache") else []
     w = _attach_weather_provenance(w, upper_air, wind_profiler)
     w["source"] = _weather_source_text(w, source_suffixes)
     weather_evidence = _build_weather_evidence(
@@ -3532,55 +3441,10 @@ async def evaluate_flight(request: EvaluationRequest):
         fetch_kma_upper_air_profile_safe(request.latitude, request.longitude),
         fetch_kma_wind_profiler_profile_safe(request.latitude, request.longitude)
     )
-    selected_layer = None
-    wind_profiler_layer = None
-    source_suffixes = []
-    if weather.get("stale_cache"):
-        source_suffixes.append("stale_surface_cache")
-    if upper_air:
-        selected_layer = interpolate_profile_layer(upper_air["layers"], request.mission_altitude)
-        if selected_layer:
-            weather["wind_speed_surface"] = weather["wind_speed"]
-            weather["gust_speed_surface"] = weather["gust_speed"]
-            weather["wind_direction_surface"] = weather["wind_direction"]
-            weather["wind_speed"] = round(selected_layer["wind_speed_mps"], 3)
-            weather["wind_direction"] = round(selected_layer["wind_direction_deg"], 1)
-            weather["gust_speed"] = round(max(weather["gust_speed"], selected_layer["wind_speed_mps"] * 1.25), 3)
-            weather["upper_air_density"] = calculate_air_density(
-                selected_layer["pressure_hpa"],
-                selected_layer["temperature_c"]
-            )
-            if upper_air.get("stale_cache"):
-                source_suffixes.append("stale_upper_air_cache")
-
-    if wind_profiler:
-        wind_profiler_layer = interpolate_profile_layer(wind_profiler["layers"], request.mission_altitude)
-        if wind_profiler_layer:
-            weather["wind_speed_surface"] = weather.get("wind_speed_surface", weather["wind_speed"])
-            weather["gust_speed_surface"] = weather.get("gust_speed_surface", weather["gust_speed"])
-            weather["wind_direction_surface"] = weather.get("wind_direction_surface", weather.get("wind_direction", 0))
-            weather["wind_speed"] = round(wind_profiler_layer["wind_speed_mps"], 3)
-            weather["wind_direction"] = round(wind_profiler_layer["wind_direction_deg"], 1)
-            weather["gust_speed"] = round(max(weather["gust_speed"], wind_profiler_layer["wind_speed_mps"] * 1.2), 3)
-            if selected_layer:
-                selected_layer["wind_speed_mps"] = wind_profiler_layer["wind_speed_mps"]
-                selected_layer["wind_direction_deg"] = wind_profiler_layer["wind_direction_deg"]
-            else:
-                selected_layer = {
-                    "height_m": wind_profiler_layer["height_m"],
-                    "pressure_hpa": 1013.25,
-                    "temperature_c": weather.get("temperature", 20.0),
-                    "dew_point_c": weather.get("dew_point", 15.0),
-                    "wind_direction_deg": wind_profiler_layer["wind_direction_deg"],
-                    "wind_speed_mps": wind_profiler_layer["wind_speed_mps"],
-                }
-                weather["upper_air_density"] = calculate_air_density(
-                    selected_layer["pressure_hpa"],
-                    selected_layer["temperature_c"]
-                )
-            if wind_profiler.get("stale_cache"):
-                source_suffixes.append("stale_wind_profiler_cache")
-
+    upper_air = _recent_station_profile(upper_air, UPPER_AIR_STALE_TTL_S)
+    wind_profiler = _recent_station_profile(wind_profiler, WIND_PROFILER_STALE_TTL_S)
+    profile_layers = build_profile_layers(upper_air, wind_profiler)
+    source_suffixes = ["stale_surface_cache"] if weather.get("stale_cache") else []
     weather = _attach_weather_provenance(weather, upper_air, wind_profiler)
     weather["source"] = _weather_source_text(weather, source_suffixes)
     profile_source = weather.get("profile_source", "surface_only")
@@ -3648,14 +3512,6 @@ async def evaluate_flight(request: EvaluationRequest):
                 reason=" / ".join(input_quality["reasons"]) or "authoritative inputs unavailable",
             )
         ]
-        profile_max_altitude = int(max(50, min(200, math.ceil(request.mission_altitude / 5) * 5)))
-        profile_layers = build_profile_layers(
-            weather,
-            upper_air,
-            wind_profiler,
-            altitude_max_m=profile_max_altitude,
-            step_m=5
-        ) if weather_evidence.get("authoritative") and (upper_air or wind_profiler) else []
         urban_factors = {
             "H": request.building_height if building_evidence.get("official_available") else None,
             "W": canyon_evidence.get("facade_gap_m"),
@@ -3675,11 +3531,7 @@ async def evaluate_flight(request: EvaluationRequest):
         }
         weather_source_chain = weather.get("source_chain", [])
         evaluation_source_chain = _normalize_source_chain(weather_source_chain, building_source_chain, road_evidence.get("source_chain"), canyon_evidence.get("source_chain"))
-        stale_cache = bool(
-            weather.get("stale_cache")
-            or (upper_air and upper_air.get("stale_cache"))
-            or (wind_profiler and wind_profiler.get("stale_cache"))
-        )
+        stale_cache = bool(weather.get("stale_cache"))
         return EvaluationResponse(
             timestamp=datetime.now().isoformat(),
             location={"lat": request.latitude, "lon": request.longitude},
@@ -3698,30 +3550,9 @@ async def evaluate_flight(request: EvaluationRequest):
             building_source_chain=building_source_chain,
             building_confidence=round(building_confidence, 2),
             stale_cache=stale_cache,
-            upper_air_profile={
-                "station_id": upper_air["station_id"],
-                "station_name": upper_air["station_name"],
-                "observed_at_utc": upper_air["observed_at_utc"],
-                "layer_count": len(upper_air["layers"]),
-                "stale_cache": upper_air.get("stale_cache", False)
-            } if upper_air and "station_id" in upper_air else None,
-            wind_profiler_profile={
-                "station_id": wind_profiler["station_id"],
-                "station_name": wind_profiler["station_name"],
-                "observed_at_utc": wind_profiler["observed_at_utc"],
-                "mode": wind_profiler["mode"],
-                "layer_count": len(wind_profiler["layers"]),
-                "stale_cache": wind_profiler.get("stale_cache", False)
-            } if wind_profiler and "station_id" in wind_profiler else None,
-            selected_layer={
-                "height_m": round(selected_layer["height_m"], 1),
-                "pressure_hpa": round(selected_layer["pressure_hpa"], 1),
-                "temperature_c": round(selected_layer["temperature_c"], 1),
-                "dew_point_c": round(selected_layer["dew_point_c"], 1),
-                "wind_direction_deg": round(selected_layer["wind_direction_deg"], 1),
-                "wind_speed_mps": round(selected_layer["wind_speed_mps"], 2),
-                "density": weather.get("upper_air_density")
-            } if selected_layer and profile_layers else None,
+            upper_air_profile=_profile_summary(upper_air),
+            wind_profiler_profile=_profile_summary(wind_profiler),
+            selected_layer=None,
             profile_layers=profile_layers,
             building_evidence=building_evidence,
             road_evidence=road_evidence,
@@ -3761,11 +3592,7 @@ async def evaluate_flight(request: EvaluationRequest):
     }
     weather_source_chain = weather.get("source_chain", [])
     evaluation_source_chain = _normalize_source_chain(weather_source_chain, building_source_chain, road_evidence.get("source_chain"), canyon_evidence.get("source_chain"))
-    stale_cache = bool(
-        weather.get("stale_cache")
-        or (upper_air and upper_air.get("stale_cache"))
-        or (wind_profiler and wind_profiler.get("stale_cache"))
-    )
+    stale_cache = bool(weather.get("stale_cache"))
     
     # 4. Gate Judgments
     g0 = evaluate_gate0(request, weather)
@@ -3780,15 +3607,6 @@ async def evaluate_flight(request: EvaluationRequest):
     final = JudgmentLevel.GO
     if any(g.status == JudgmentLevel.NO_GO for g in gates): final = JudgmentLevel.NO_GO
     elif any(g.status == JudgmentLevel.RESTRICT for g in gates): final = JudgmentLevel.RESTRICT
-    profile_max_altitude = int(max(50, min(200, math.ceil(request.mission_altitude / 5) * 5)))
-    profile_layers = build_profile_layers(
-        weather,
-        upper_air,
-        wind_profiler,
-        altitude_max_m=profile_max_altitude,
-        step_m=5
-    )
-    
     correlation_id = secrets.token_urlsafe(18)
     building_evidence = bind_correlation(building_evidence, correlation_id)
     road_evidence = bind_correlation(road_evidence, correlation_id)
@@ -3813,30 +3631,9 @@ async def evaluate_flight(request: EvaluationRequest):
         canyon_evidence=canyon_evidence,
         weather_evidence=weather_evidence,
         input_quality=input_quality,
-        upper_air_profile={
-            "station_id": upper_air["station_id"],
-            "station_name": upper_air["station_name"],
-            "observed_at_utc": upper_air["observed_at_utc"],
-            "layer_count": len(upper_air["layers"]),
-            "stale_cache": upper_air.get("stale_cache", False)
-        } if upper_air and "station_id" in upper_air else None,
-        wind_profiler_profile={
-            "station_id": wind_profiler["station_id"],
-            "station_name": wind_profiler["station_name"],
-            "observed_at_utc": wind_profiler["observed_at_utc"],
-            "mode": wind_profiler["mode"],
-            "layer_count": len(wind_profiler["layers"]),
-            "stale_cache": wind_profiler.get("stale_cache", False)
-        } if wind_profiler and "station_id" in wind_profiler else None,
-        selected_layer={
-            "height_m": round(selected_layer["height_m"], 1),
-            "pressure_hpa": round(selected_layer["pressure_hpa"], 1),
-            "temperature_c": round(selected_layer["temperature_c"], 1),
-            "dew_point_c": round(selected_layer["dew_point_c"], 1),
-            "wind_direction_deg": round(selected_layer["wind_direction_deg"], 1),
-            "wind_speed_mps": round(selected_layer["wind_speed_mps"], 2),
-            "density": weather.get("upper_air_density")
-        } if selected_layer else None,
+        upper_air_profile=_profile_summary(upper_air),
+        wind_profiler_profile=_profile_summary(wind_profiler),
+        selected_layer=None,
         profile_layers=profile_layers,
         stale_cache=stale_cache,
         official_available=True,

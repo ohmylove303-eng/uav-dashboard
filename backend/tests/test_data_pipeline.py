@@ -14,7 +14,7 @@ import building_footprint  # noqa: E402
 
 
 class DataPipelineTests(unittest.IsolatedAsyncioTestCase):
-    async def test_weather_api_exposes_source_chain(self):
+    async def test_empty_station_profiles_do_not_change_surface_source_chain(self):
         weather_payload = {
             "wind_speed": 4.2,
             "gust_speed": 6.1,
@@ -43,13 +43,11 @@ class DataPipelineTests(unittest.IsolatedAsyncioTestCase):
             response = await main.get_weather_api()
 
         weather = response["weather"]
-        self.assertEqual(weather["profile_source"], "kma_radiosonde_wind_profiler")
-        self.assertCountEqual(
-            weather["source_chain"],
-            ["open_meteo_surface", "kma_radiosonde", "kma_wind_profiler"],
-        )
-        self.assertIn("kma_radiosonde", weather["source"])
-        self.assertIn("kma_wind_profiler", weather["source"])
+        self.assertEqual(weather["profile_source"], "surface_only")
+        self.assertEqual(weather["source_chain"], ["open_meteo_surface"])
+        self.assertEqual(weather["source"], "open_meteo_surface")
+        self.assertFalse(response["weather_evidence"]["upper_air_available"])
+        self.assertFalse(response["weather_evidence"]["wind_profiler_available"])
 
     async def test_evaluate_flight_rejects_client_building_provenance_without_server_receipt(self):
         weather_payload = {
