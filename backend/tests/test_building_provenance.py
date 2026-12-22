@@ -181,11 +181,14 @@ class BuildingFootprintProvenanceTests(unittest.IsolatedAsyncioTestCase):
         with (
             patch.dict(building_footprint.os.environ, {}, clear=True),
             patch.object(building_footprint, "_load_footprint_cache", return_value=[]),
+            patch.object(building_footprint, "_write_footprint_cache") as write_cache,
             patch.object(building_footprint, "_lookup_osm_fallback_sync", return_value=mock_osm),
             patch.object(building_footprint, "_resolve_vworld_api_key", return_value=None),
         ):
             result = await building_footprint.lookup_building_footprint(37.5665, 126.9780)
 
+        write_cache.assert_called_once()
+        self.assertEqual(write_cache.call_args.args[0][0]["source_origin"], "osm_fallback")
         self.assertEqual(result["source_status"], "estimated")
         self.assertFalse(result["official_footprint_available"])
         self.assertFalse(result["official_building_data"])
