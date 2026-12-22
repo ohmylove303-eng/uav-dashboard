@@ -91,7 +91,7 @@ export function stationWindRows(evaluation) {
     if (evaluation?.source !== 'backend' || !Array.isArray(evaluation.profile_layers)) return []
     return evaluation.profile_layers.filter(row => {
         const sonde = row?.source === 'kma_radiosonde' && row.height_field === 'GH'
-        const profiler = row?.source === 'kma_wind_profiler' && row.height_field === 'HT' && row.qc === 0
+        const profiler = row?.source === 'kma_wind_profiler' && row.height_field === 'HT' && row.qc === 1
         if ((!sonde && !profiler) || row.reference_only !== true) return false
         const station = sonde ? evaluation.upper_air_profile : evaluation.wind_profiler_profile
         return station?.reference_only === true && station.stale_cache === false

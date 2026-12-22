@@ -126,7 +126,7 @@
     <!-- OSM Data Converter (Fixed Version) -->
     <script src="https://unpkg.com/osmtogeojson@2.2.12/osmtogeojson.js" crossorigin></script>
     <script src="https://cdn.osmbuildings.org/4.1.1/OSMBuildings.js" crossorigin></script>
-    <script src="./js/app-utils.js?v=20261221-1"></script>
+    <script src="./js/app-utils.js?v=20261222-1"></script>
     <script src="./js/app-services.js?v=20260713-1"></script>
     <script src="./js/app-buildings.js?v=20260713-1"></script>
     <script src="./js/app-corridor.js?v=20260713-1"></script>
@@ -2226,24 +2226,12 @@
         };
 
         const resolveVWorldViewerRoot = (viewer, container = null) => {
-            const viewerContainer = viewer?.container || null;
-            if (!viewerContainer) return null;
-
-            // VWorld can expose either the Cesium canvas wrapper or the map host as
-            // `viewer.container`.  Never move the previous tab's host itself: only
-            // move the smallest native viewer wrapper contained by that host.
-            const nativeSelector = '.wsMapContainerContentWrapper, .cesium-viewer';
-            const nestedRoot = viewerContainer.matches?.(nativeSelector)
-                ? viewerContainer
-                : viewerContainer.querySelector?.(nativeSelector);
-            if (nestedRoot) return nestedRoot;
-
-            const parentRoot = viewerContainer.closest?.(nativeSelector) || null;
-            if (parentRoot && parentRoot !== container) return parentRoot;
-            // A map host without a positively identified native viewer wrapper
-            // must never be appended into the destination host. Moving it would
-            // reparent the previous tab's whole map host.
-            return null;
+            // Keep the actual scene, HUD and controls together across map tabs.
+            // The Cesium viewer is nested inside wsMapViewControl, not a sibling of the HUD.
+            const canvas = viewer?.scene?.canvas || viewer?.canvas;
+            const root = canvas?.closest?.('.wsMapContainerContentWrapper')
+                || canvas?.closest?.('.cesium-viewer');
+            return root && root !== container && !root.contains(container) ? root : null;
         };
 
         const isVWorldContainerVisible = (container) => {
@@ -2266,12 +2254,14 @@
             const container = manager?.container || null;
             const viewerRoot = resolveVWorldViewerRoot(viewer, container);
             const rect = container?.getBoundingClientRect?.();
+            const canvas = viewer?.scene?.canvas || viewer?.canvas;
             const viewerAttached = !!(
                 container &&
                 viewerRoot &&
                 isVWorldContainerVisible(container) &&
                 viewerRoot.isConnected &&
                 container.contains(viewerRoot) &&
+                isVWorldContainerVisible(canvas) &&
                 rect
             );
 
@@ -3198,8 +3188,9 @@
                     this._syncOfficialOverlayLayers();
                     this._syncInfoOverlayLayer();
                     this._refreshOfficialOverlayLayers();
-                    this.setCamera(lat, lon, altitude, tilt, direct);
                     this.ready = true;
+                    this.resize();
+                    this.setCamera(lat, lon, altitude, tilt, direct);
                     if (this.onReady) this.onReady();
                     return true;
                 }
@@ -3339,9 +3330,8 @@
                 const viewer = this._resolveViewer();
                 const viewerRoot = resolveVWorldViewerRoot(viewer, this.container);
                 if (!viewerRoot || !this.container || !isVWorldContainerVisible(this.container)) return false;
-                if (viewerRoot.parentElement !== this.container) {
-                    this.container.innerHTML = '';
-                    this.container.appendChild(viewerRoot);
+                if (!this.container.contains(viewerRoot)) {
+                    this.container.replaceChildren(viewerRoot);
                 }
                 this._claimActiveManager();
                 return true;
@@ -3368,6 +3358,13 @@
                     if (camera && typeof camera.setSmoothMove === 'function') camera.setSmoothMove(true);
                     if (camera && typeof camera.setViewAt === 'function') {
                         camera.setViewAt(lon, lat, altitude, tilt, direct);
+                    } else if (this.prefix === 'flight' && camera?.lookAt && camera.lookAtTransform
+                        && window.Cesium?.HeadingPitchRange && window.Cesium?.Matrix4?.IDENTITY) {
+                        // Keep the selected point at the center when restoring an oblique view.
+                        const C = window.Cesium;
+                        const target = C.Cartesian3.fromDegrees(lon, lat, 0);
+                        camera.lookAt(target, new C.HeadingPitchRange(C.Math.toRadians(direct), C.Math.toRadians(tilt), altitude));
+                        camera.lookAtTransform(C.Matrix4.IDENTITY);
                     } else if (camera && typeof camera.setView === 'function' && window.Cesium?.Cartesian3?.fromDegrees) {
                         const heading = window.Cesium.Math?.toRadians ? window.Cesium.Math.toRadians(Number(direct) || 0) : (Number(direct) || 0) * (Math.PI / 180);
                         const pitch = window.Cesium.Math?.toRadians ? window.Cesium.Math.toRadians(Number(tilt) || 0) : (Number(tilt) || 0) * (Math.PI / 180);
@@ -4486,8 +4483,8 @@
                     manager.init({
                         lat,
                         lon,
-                        altitude: 1200,
-                        tilt: -72,
+                        altitude: 320,
+                        tilt: -53,
                         direct: 0,
                         apiKey: vworldApiKey,
                         shouldAbort: () => cancelled || !isVisible || viewMode === '2d'
@@ -4517,9 +4514,8 @@
             }, [isVisible, viewMode, lat, lon, nativeVWorldReady, hasVWorldApiKey, vworldApiKey]);
 
             useEffect(() => {
-                if (!hasVWorldApiKey) return;
                 setNativeVWorldReady(false);
-                setVworldStatus('idle');
+                if (!hasVWorldApiKey) setVworldStatus('idle');
             }, [hasVWorldApiKey, vworldApiKey]);
 
             useEffect(() => {
@@ -4584,7 +4580,10 @@
                         window.clearTimeout(timeout);
                     }
                 }, 500);
-                const timeout = window.setTimeout(() => window.clearInterval(poll), 25000);
+                const timeout = window.setTimeout(() => {
+                    window.clearInterval(poll);
+                    if (!cancelled && !markReadyIfViewerExists()) setVworldStatus('unavailable');
+                }, 25000);
 
                 return () => {
                     cancelled = true;
@@ -4595,7 +4594,7 @@
 
             useEffect(() => {
                 if (!nativeVWorldReady || !vworldManagerRef.current || viewMode === '2d') return;
-                vworldManagerRef.current.setCamera(lat, lon, 1200, -72, 0);
+                vworldManagerRef.current.setCamera(lat, lon, 320, -53, 0);
             }, [lat, lon, viewMode, nativeVWorldReady]);
 
             useEffect(() => {
@@ -5620,9 +5619,8 @@
             }, [isVisible, viewMode, pointA?.lat, pointA?.lon, nativeVWorldReady, hasVWorldApiKey, vworldApiKey]);
 
             useEffect(() => {
-                if (!hasVWorldApiKey) return;
                 setNativeVWorldReady(false);
-                setVworldStatus('idle');
+                if (!hasVWorldApiKey) setVworldStatus('idle');
             }, [hasVWorldApiKey, vworldApiKey]);
 
             useEffect(() => {
@@ -5681,7 +5679,10 @@
                         window.clearTimeout(timeout);
                     }
                 }, 500);
-                const timeout = window.setTimeout(() => window.clearInterval(poll), 25000);
+                const timeout = window.setTimeout(() => {
+                    window.clearInterval(poll);
+                    if (!cancelled && !markReadyIfViewerExists()) setVworldStatus('unavailable');
+                }, 25000);
 
                 return () => {
                     cancelled = true;
@@ -7819,7 +7820,7 @@
                                         <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
                                             <span className="text-slate-300">3D 형상</span>
                                             <span className={`font-semibold text-right ${render3DReceiptState.fallback_eligible ? 'text-emerald-300' : 'text-amber-300'}`}>
-                                                {render3DReceiptState.fallback_eligible ? '건물 윤곽과 대장 높이로 표시' : '입체 형상 미확인'}
+                                                {mapState.native ? '브이월드 3D 지도' : render3DReceiptState.fallback_eligible ? '건물 윤곽과 대장 높이로 표시' : '입체 형상 미확인'}
                                             </span>
                                         </div>
                                     )}
@@ -7854,7 +7855,7 @@
                     {
                         key: '3d',
                         title: isValidVWorldApiKey(vworldApiKey) ? '3D VWorld' : '3D 건물',
-                        subtitle: isValidVWorldApiKey(vworldApiKey) ? '브이월드 우선'
+                        subtitle: mapState.native ? '브이월드 표시 중' : isValidVWorldApiKey(vworldApiKey) ? '브이월드 우선'
                             : getOfficialBuilding3DReceiptState(bldg).fallback_eligible ? '윤곽과 대장 높이' : '입체 형상 미확인',
                         icon: '🏙️',
                         active: viewMode === '3d',

@@ -129,7 +129,7 @@ class EvaluationQualityGateTests(unittest.TestCase):
 
     def test_profile_is_station_reference_only_and_never_changes_surface_receipt(self):
         cycle = datetime.now(timezone.utc).strftime("%Y%m%d%H%M")
-        rows = main.parse_kma_wind_profiler_text(f"{cycle} 102 80 350 9 1 2 3 0", cycle=cycle)
+        rows = main.parse_kma_wind_profiler_text(f"{cycle} 102 80 350 9 1 2 3 1", cycle=cycle)
         profiler = dict(station_id=102, station_name="test", mode="L",
                         observed_at_utc=cycle, layers=rows[102], stale_cache=False)
         result = self.official_response(profiler=profiler).json()
@@ -151,6 +151,12 @@ class EvaluationQualityGateTests(unittest.TestCase):
             self.assertEqual(rejected["profile_layers"], [])
             self.assertIsNone(rejected["selected_layer"])
 
+    def test_profiler_accepts_only_kma_good_observations(self):
+        cycle = "202612210000"
+        rows = [f"{cycle} 47095 {150 + flag} 245 3.3 3 1 0 {flag}" for flag in (0, 1, 2, 3, 4)]
+        profile = main.parse_kma_wind_profiler_text("\n".join(rows), cycle=cycle)
+        self.assertEqual([(r["height_m"], r["qc"]) for r in profile[47095]], [(151, 1)])
+
     def test_invalid_vertical_rows_do_not_shift_columns_or_cross_observations(self):
         cycle = "202612210000"
         upper = f"{cycle} 47102 990 42 10 8 350 0 Y"
@@ -159,7 +165,7 @@ class EvaluationQualityGateTests(unittest.TestCase):
                 upper.replace("350", "361"), upper.replace("350", "-9"), upper.replace("0 Y", "-9 Y")]
         parsed = main.parse_kma_upper_air_text("\n".join(rows), cycle=cycle, station_id=47102)
         self.assertEqual([(row["height_m"], row["wind_speed_mps"]) for row in parsed], [(42, 0)])
-        wind = f"{cycle} 102 130 0 8 1 2 3 0"
+        wind = f"{cycle} 102 130 0 8 1 2 3 1"
         rows = [wind, wind.replace("130", "130 bad"), wind.replace("130", "inf"),
                 wind.replace("130 0 8", "130 -9 8"), wind.replace("130 0 8", "130 0 -9"),
                 wind.replace(cycle, "202612210100"), wind[:-1]+"9", wind.replace("102", "nan")]

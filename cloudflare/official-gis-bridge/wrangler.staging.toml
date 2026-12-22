@@ -1,0 +1,11 @@
+name = "uav-gis-staging"
+main = "src/index.mjs"
+compatibility_date = "2026-07-18"
+workers_dev = true
+
+[vars]
+VWORLD_REFERER = "https://uav-vercel.pages.dev/"
+
+# Keep repeated WFS calls close to the data provider.
+[placement]
+region = "aws:ap-northeast-2"

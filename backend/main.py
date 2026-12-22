@@ -250,7 +250,7 @@ KMA_DEFAULT_STATIONS = [
     {"id": 47138, "name": "포항", "lat": 36.032, "lon": 129.380},
     {"id": 47169, "name": "흑산도", "lat": 34.688, "lon": 125.451},
 ]
-WIS2_STATION_ENDPOINT = "https://wis2box.kma.go.kr/oapi/collections/stations/items/0-20000-0-{stn}?f=json"
+WIS2_STATION_ENDPOINT = "https://wis2box.kma.go.kr/oapi/collections/stations/items?f=json&limit=1000"
 WIND_PROFILER_MODE = os.getenv("KMA_WIND_PROFILER_MODE", "L")
 WIND_PROFILER_MAX_ALT_M = float(os.getenv("KMA_WIND_PROFILER_MAX_ALT_M", "5000"))
 WIS2_STATION_CACHE: Dict[int, Dict[str, Any]] = {}
@@ -269,7 +269,7 @@ WIND_PROFILER_LAST_GOOD_CACHE: Dict[str, Dict[str, Any]] = {}
 KMA_SURFACE_REQUEST_TIMEOUT_S = float(os.getenv("KMA_SURFACE_REQUEST_TIMEOUT_S", "6.0"))
 OPEN_METEO_DISPLAY_REQUEST_TIMEOUT_S = float(os.getenv("OPEN_METEO_DISPLAY_REQUEST_TIMEOUT_S", "2.0"))
 KMA_UPPER_AIR_REQUEST_TIMEOUT_S = float(os.getenv("KMA_UPPER_AIR_REQUEST_TIMEOUT_S", "3.5"))
-KMA_WIND_PROFILER_REQUEST_TIMEOUT_S = float(os.getenv("KMA_WIND_PROFILER_REQUEST_TIMEOUT_S", "2.5"))
+KMA_WIND_PROFILER_REQUEST_TIMEOUT_S = float(os.getenv("KMA_WIND_PROFILER_REQUEST_TIMEOUT_S", "6.0"))
 SURFACE_WEATHER_REQUEST_TIMEOUT_S = max(
     float(os.getenv("SURFACE_WEATHER_REQUEST_TIMEOUT_S", "0") or 0.0),
     KMA_SURFACE_REQUEST_TIMEOUT_S + OPEN_METEO_DISPLAY_REQUEST_TIMEOUT_S + 0.5,
@@ -2822,7 +2822,8 @@ def parse_kma_wind_profiler_text(text: str, *, cycle: str) -> Dict[int, List[Dic
             continue
         stn = int(tokens[1])
         ht, wd, ws, u, v, w, qc = values
-        if not (stn > 0 and 0 <= ht <= WIND_PROFILER_MAX_ALT_M and 0 <= wd <= 360 and ws >= 0 and qc == 0):
+        # KMA kma_wpf_file_format.pdf defines 1 as good, 2–4 as suspect/bad/other.
+        if not (stn > 0 and 0 <= ht <= WIND_PROFILER_MAX_ALT_M and 0 <= wd <= 360 and ws >= 0 and qc == 1):
             continue
         grouped_rows.setdefault(stn, []).append({
             "height_m": ht, "wind_direction_deg": wd, "wind_speed_mps": ws,
@@ -2874,34 +2875,34 @@ def _profile_summary(profile: Optional[Dict]) -> Optional[Dict]:
             "layer_count": len(profile["layers"]), "reference_only": True}
 
 
-async def fetch_wis2_station_metadata(stn: int) -> Optional[Dict[str, Any]]:
-    if stn in WIS2_STATION_CACHE:
-        return WIS2_STATION_CACHE[stn]
-
-    url = WIS2_STATION_ENDPOINT.format(stn=stn)
+async def fetch_wis2_stations(client: httpx.AsyncClient) -> Dict[int, Dict[str, Any]]:
+    """Load one KMA station collection instead of serial requests per profiler."""
+    if WIS2_STATION_CACHE:
+        return WIS2_STATION_CACHE
     try:
-        async with httpx.AsyncClient(timeout=8) as client:
-            response = await client.get(url)
-            if response.status_code != 200:
-                return None
-            payload = response.json()
-    except Exception:
-        return None
+        response = await client.get(WIS2_STATION_ENDPOINT)
+        response.raise_for_status()
+        payload = response.json()
+    except (httpx.HTTPError, ValueError):
+        return {}
+    if not isinstance(payload, dict) or not isinstance(payload.get("features"), list):
+        return {}
+    stations = {}
+    for feature in payload["features"]:
+        try:
+            props = feature["properties"]
+            stn = int(props["traditional_station_identifier"])
+            if feature["id"] != f"0-20000-0-{stn}" or feature["geometry"]["type"] != "Point":
+                continue
+            lon, lat = map(float, feature["geometry"]["coordinates"][:2])
+            if not (-90 <= lat <= 90 and -180 <= lon <= 180):
+                continue
+            stations[stn] = {"id": stn, "name": props.get("name") or f"STN-{stn}", "lat": lat, "lon": lon}
+        except (KeyError, TypeError, ValueError, OverflowError):
+            continue
+    WIS2_STATION_CACHE.update(stations)
+    return WIS2_STATION_CACHE
 
-    properties = payload.get("properties") or {}
-    geometry = payload.get("geometry") or {}
-    coords = geometry.get("coordinates") or []
-    if len(coords) < 2:
-        return None
-
-    station = {
-        "id": stn,
-        "name": properties.get("name") or f"STN-{stn}",
-        "lat": float(coords[1]),
-        "lon": float(coords[0]),
-    }
-    WIS2_STATION_CACHE[stn] = station
-    return station
 
 async def fetch_kma_upper_air_profile(lat: float, lon: float) -> Optional[Dict]:
     api_key = _kma_api_key_for("upper_air")
@@ -2964,7 +2965,8 @@ async def fetch_kma_wind_profiler_profile(lat: float, lon: float, mode: str = WI
         return cached
 
     async with httpx.AsyncClient(timeout=10) as client:
-        for cycle in latest_wind_profiler_cycles():
+        # Do not request cycles that cannot pass the profile freshness check.
+        for cycle in latest_wind_profiler_cycles(limit=max(1, math.ceil(WIND_PROFILER_STALE_TTL_S / 600))):
             url = "https://apihub.kma.go.kr/api/typ01/url/kma_wpf.php"
             params = {
                 "tm": cycle,
@@ -2983,9 +2985,12 @@ async def fetch_kma_wind_profiler_profile(lat: float, lon: float, mode: str = WI
             except Exception:
                 continue
 
+            stations = await fetch_wis2_stations(client)
+            if not stations:
+                break
             station_candidates: List[Dict[str, Any]] = []
             for stn, layers in grouped_rows.items():
-                metadata = await fetch_wis2_station_metadata(stn)
+                metadata = stations.get(stn)
                 if not metadata:
                     continue
                 station_candidates.append({
@@ -2997,7 +3002,10 @@ async def fetch_kma_wind_profiler_profile(lat: float, lon: float, mode: str = WI
                 continue
 
             station_candidates.sort(
-                key=lambda item: math.sqrt((item["station"]["lat"] - lat) ** 2 + (item["station"]["lon"] - lon) ** 2)
+                key=lambda item: haversine_distance_m(
+                    RoutePoint(lat=lat, lon=lon),
+                    RoutePoint(lat=item["station"]["lat"], lon=item["station"]["lon"]),
+                )
             )
             selected = station_candidates[0]
             result = {

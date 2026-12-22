@@ -40,3 +40,25 @@ assert.equal(marks.length, 2);
 assert.deepEqual([...marks[0].geometry.coordinates], [crossing.lon, crossing.lat]);
 assert.equal(marks[0].properties.color, '#f97316');
 assert.equal(marks[1].properties.color, '#ef4444');
+
+// VWorld nests Cesium inside a control div. Moving just the inner viewer
+// detaches the WebGL canvas when the next tab claims the surrounding HUD.
+const source = await readFile(new URL('../../index.html', import.meta.url), 'utf8');
+const nativeCode = source.slice(source.indexOf('const resolveVWorldViewerRoot ='), source.indexOf('const hasNativeVWorldRuntimeReady ='));
+const nativeHelpers = vm.runInNewContext(nativeCode + '\n({resolveVWorldViewerRoot, describeNativeVWorldRuntime})',
+  { window: { getComputedStyle: () => ({ display: 'block', visibility: 'visible' }) } });
+const bounds = () => ({ width: 350, height: 440 });
+const wrapper = { isConnected: true, contains: () => false };
+const host = { isConnected: true, getBoundingClientRect: bounds, contains: node => node === wrapper };
+const canvas = { isConnected: true, getBoundingClientRect: bounds,
+  closest: selector => selector === '.wsMapContainerContentWrapper' ? wrapper : null };
+const viewer = { scene: { canvas }, imageryLayers: { length: 3, get() {} } };
+const manager = { engineReady: true, engine: {}, container: host, viewer };
+assert.equal(nativeHelpers.resolveVWorldViewerRoot(viewer, host), wrapper);
+assert.equal(nativeHelpers.describeNativeVWorldRuntime(manager).ready, true);
+canvas.isConnected = false;
+assert.equal(nativeHelpers.describeNativeVWorldRuntime(manager).ready, false);
+canvas.isConnected = true;
+canvas.getBoundingClientRect = () => ({ width: 0, height: 0 });
+assert.equal(nativeHelpers.describeNativeVWorldRuntime(manager).ready, false);
+assert.equal(nativeHelpers.resolveVWorldViewerRoot({ container: host }, host), null);
