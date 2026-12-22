@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
     selectionAt, selectionQuery, evaluationBody, matchesEvaluation,
-    verifiedBuilding, selectedSite, displayWeather, formatNumber, stationWindRows,
+    verifiedBuilding, selectedSite, displayWeather, formatNumber, stationWindRows, stationProfileNotes,
 } from '../src/selection.js'
 
 test('같은 지점도 새로 선택하면 새 번호를 발급하고 조회와 판정에 같은 번호를 보낸다', () => {
@@ -134,4 +134,18 @@ test('같은 시각과 지점의 상층 자료만 참고용으로 표시하고, 
         assert.equal(stationWindRows({ ...report, profile_layers: [{ ...row, ...bad }] }).length, 0)
     }
     assert.equal(stationWindRows({ ...report, wind_profiler_profile: { ...station, stale_cache: true } }).length, 0)
+})
+
+test('Profile summary keeps the true range when no low wind layer was measured', () => {
+    const stationData = { source: 'backend', profile_layers: [], wind_profiler_profile: {
+        station_id: 47110, station_name: '김포', observed_at_utc: '202612221320', reference_only: true,
+        stale_cache: false, layer_count: 36, min_height_m: 250, max_height_m: 2000, distance_km: 15.9,
+    } }
+    assert.deepEqual([...stationProfileNotes(stationData)], ['연직바람 · 김포 · 15.9 km · 2026-12-22 13:20 UTC · 36개 층 (250~2000 m)'])
+    assert.equal(stationWindRows(stationData).length, 0)
+    for (const invalid of [{ stale_cache: true }, { reference_only: false }, { min_height_m: -3 },
+        { observed_at_utc: 'unknown' }, { max_height_m: 100 }, { layer_count: 0 }]) {
+        assert.equal(stationProfileNotes({ ...stationData, wind_profiler_profile: { ...stationData.wind_profiler_profile, ...invalid } }).length, 0)
+    }
+    assert.equal(stationProfileNotes({ ...stationData, source: 'fallback' }).length, 0)
 })

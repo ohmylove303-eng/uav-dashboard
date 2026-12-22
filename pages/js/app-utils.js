@@ -1140,6 +1140,22 @@
         }));
     }
 
+    function stationProfileNotes(evaluation) {
+        if (evaluation?.source !== 'backend') return []
+        const notes = []
+        for (const [kind, p] of [['연직바람', evaluation.wind_profiler_profile], ['레윈존데', evaluation.upper_air_profile]]) {
+            if (p?.reference_only !== true || p.stale_cache !== false || !Number.isInteger(p.station_id)
+                || !Number.isInteger(p.layer_count) || p.layer_count < 1 || !/^\d{12}$/.test(p.observed_at_utc)
+                || !Number.isFinite(p.min_height_m) || p.min_height_m < 0
+                || !Number.isFinite(p.max_height_m) || p.max_height_m < p.min_height_m) continue
+            const time = String(p.observed_at_utc).replace(/^(\d{4})(\d{2})(\d{2})(\d{2})(\d{2})$/, '$1-$2-$3 $4:$5')
+            const distance = Number.isFinite(p.distance_km) && p.distance_km >= 0 ? ' · ' + p.distance_km.toFixed(1) + ' km' : ''
+            const range = p.min_height_m === p.max_height_m ? p.min_height_m : p.min_height_m + '~' + p.max_height_m
+            notes.push(kind + ' · ' + (p.station_name || p.station_id) + distance + ' · ' + time + ' UTC · ' + p.layer_count + '개 층 (' + range + ' m)')
+        }
+        return notes
+    }
+
     function stationWindRows(evaluation) {
         if (evaluation?.source !== 'backend' || !Array.isArray(evaluation.profile_layers)) return []
         return evaluation.profile_layers.filter(row => {
@@ -1368,7 +1384,7 @@
         medianOf,
         isHighConfidenceRenderSource,
         propagateContextBuildingHeights,
-        stationWindRows,
+        stationWindRows, stationProfileNotes,
         crossingMarkers
     };
     window.formatNumber = formatNumber;

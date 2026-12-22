@@ -13,7 +13,7 @@ import { getStatusColor, getStatusEmoji } from './status'
 import { judgmentKo, labelKo, reasonKo } from './korean'
 import {
     selectionAt, selectionQuery, evaluationBody, matchesEvaluation,
-    selectedSite, displayWeather, formatNumber, stationWindRows
+    selectedSite, displayWeather, formatNumber, stationWindRows, stationProfileNotes
 } from './selection'
 import './App.css'
 
@@ -546,8 +546,9 @@ function App() {
 
                                 <div className="layer-wind-panel">
                                     <h3>관측소 높이별 풍속 · 참고용</h3>
+                                    {stationProfileNotes(evaluation).map(note => <p key={note}>{note}</p>)}
+                                    <p>높이는 각 관측소 기준입니다. 선택 지점의 비행 판정에는 쓰지 않습니다.</p>
                                     {layerWindItems.length ? <>
-                                        <p>각 관측소가 보고한 높이입니다. 선택 지점의 비행 고도 판정에는 쓰지 않습니다.</p>
                                         <div className="layer-wind-grid">
                                             {layerWindItems.map((layer, idx) => (
                                                 <div key={idx} className="layer-item">

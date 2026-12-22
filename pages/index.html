@@ -126,7 +126,7 @@
     <!-- OSM Data Converter (Fixed Version) -->
     <script src="https://unpkg.com/osmtogeojson@2.2.12/osmtogeojson.js" crossorigin></script>
     <script src="https://cdn.osmbuildings.org/4.1.1/OSMBuildings.js" crossorigin></script>
-    <script src="./js/app-utils.js?v=20261222-1"></script>
+    <script src="./js/app-utils.js?v=20261222-2"></script>
     <script src="./js/app-services.js?v=20260713-1"></script>
     <script src="./js/app-buildings.js?v=20260713-1"></script>
     <script src="./js/app-corridor.js?v=20260713-1"></script>
@@ -4039,7 +4039,7 @@
             medianOf,
             isHighConfidenceRenderSource,
             propagateContextBuildingHeights,
-            stationWindRows,
+            stationWindRows, stationProfileNotes,
             crossingMarkers,
             buildFallbackBuildingFeature: appUtilsBuildFallbackBuildingFeature,
             buildFallbackBuildingCollections: appUtilsBuildFallbackBuildingCollections
@@ -8947,8 +8947,9 @@
 
                                         <div className="bg-slate-800/80 p-4 rounded-xl border border-slate-700 text-sm text-slate-300">
                                             <h3 className="font-bold text-white mb-2">관측소 높이별 풍속 · 참고용</h3>
+                                            {stationProfileNotes(evalRes).map(note => <p key={note}>{note}</p>)}
+                                            <p>높이는 각 관측소 기준입니다. 선택 지점의 비행 판정에는 쓰지 않습니다.</p>
                                             {profileLayers.length ? <>
-                                                <p>각 관측소가 보고한 높이입니다. 선택 지점의 비행 고도 판정에는 쓰지 않습니다.</p>
                                                 <div className="mt-3 max-h-56 overflow-auto">
                                                     {profileLayers.map((row, idx) => (
                                                         <div key={idx} className="py-2 border-t border-slate-700">

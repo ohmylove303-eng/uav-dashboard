@@ -2869,10 +2869,33 @@ def build_profile_layers(upper_air: Optional[Dict], wind_profiler: Optional[Dict
 
 
 def _profile_summary(profile: Optional[Dict]) -> Optional[Dict]:
-    if not profile:
+    if not profile or not profile.get("layers"):
         return None
+    heights = [row["height_m"] for row in profile["layers"]]
     return {**{key: value for key, value in profile.items() if key != "layers"},
-            "layer_count": len(profile["layers"]), "reference_only": True}
+            "layer_count": len(heights), "min_height_m": min(heights),
+            "max_height_m": max(heights), "reference_only": True}
+
+
+def _station_distance_km(lat: float, lon: float, station: Dict) -> float:
+    return haversine_distance_m(RoutePoint(lat=lat, lon=lon),
+                                RoutePoint(lat=station["lat"], lon=station["lon"])) / 1000
+
+
+def select_profiler_station(lat: float, lon: float, profiles: Dict, stations: Dict) -> Optional[Dict]:
+    """Prefer the closest station with valid 0–200 m observations in this cycle."""
+    candidates = []
+    for stn, rows in profiles.items():
+        station = stations.get(stn)
+        if station and rows:
+            candidates.append({
+                "station": station, "layers": rows,
+                "distance_km": _station_distance_km(lat, lon, station),
+            })
+    return min(candidates, key=lambda candidate: (
+        not any(0 <= row["height_m"] <= 200 for row in candidate["layers"]),
+        candidate["distance_km"],
+    ), default=None)
 
 
 async def fetch_wis2_stations(client: httpx.AsyncClient) -> Dict[int, Dict[str, Any]]:
@@ -2938,6 +2961,7 @@ async def fetch_kma_upper_air_profile(lat: float, lon: float) -> Optional[Dict]:
                         result = {
                             "station_id": station["id"],
                             "station_name": station["name"],
+                            "distance_km": round(_station_distance_km(lat, lon, station), 1),
                             "observed_at_utc": cycle,
                             "layers": rows,
                             "stale_cache": False
@@ -2988,29 +3012,13 @@ async def fetch_kma_wind_profiler_profile(lat: float, lon: float, mode: str = WI
             stations = await fetch_wis2_stations(client)
             if not stations:
                 break
-            station_candidates: List[Dict[str, Any]] = []
-            for stn, layers in grouped_rows.items():
-                metadata = stations.get(stn)
-                if not metadata:
-                    continue
-                station_candidates.append({
-                    "station": metadata,
-                    "layers": layers
-                })
-
-            if not station_candidates:
+            selected = select_profiler_station(lat, lon, grouped_rows, stations)
+            if not selected:
                 continue
-
-            station_candidates.sort(
-                key=lambda item: haversine_distance_m(
-                    RoutePoint(lat=lat, lon=lon),
-                    RoutePoint(lat=item["station"]["lat"], lon=item["station"]["lon"]),
-                )
-            )
-            selected = station_candidates[0]
             result = {
                 "station_id": selected["station"]["id"],
                 "station_name": selected["station"]["name"],
+                "distance_km": round(selected["distance_km"], 1),
                 "observed_at_utc": cycle,
                 "mode": mode,
                 "layers": selected["layers"],
