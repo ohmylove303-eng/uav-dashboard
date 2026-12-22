@@ -6,10 +6,12 @@ import {
 } from '../adapter-contract.js';
 
 export async function onRequest({ request, env = {}, next }) {
-  // This isolated preview has no production API or credential bindings.
+  // Keep server credentials out of the runtime config, including on other preview hosts.
   const url = new URL(request.url);
   if (!['127.0.0.1', 'localhost'].includes(url.hostname)) {
-    env = {};
+    env = url.origin === 'https://recovery-dde2671.uav-vercel.pages.dev' && url.pathname === '/runtime-config.js'
+      ? { VWORLD_WEBGL_PUBLIC_KEY: env.VWORLD_WEBGL_PUBLIC_KEY }
+      : {};
   }
   if (isSensitiveStaticPath(url.pathname)) return new Response('not found', { status: 404 });
   if (url.pathname === '/runtime-config.js') {
