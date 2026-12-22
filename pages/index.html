@@ -7278,7 +7278,11 @@
                     const result = hasExactEvaluationEvidence(payload) && backendExact
                         ? d
                         : buildClientEvidenceHoldEvaluation(payload, d, '공식 건물 정보와 건물 간 이격폭, 기상자료가 모두 확인될 때까지 판정을 보류합니다.');
-                    setEvalRes({ ...result, assessed: { mission_altitude, wind_alignment, gps_locked, glonass_locked } });
+                    // Station observations are display-only, even when the site decision is on hold.
+                    const stationReference = d.stale_cache === false
+                        ? { rows: stationWindRows(d), notes: stationProfileNotes(d) }
+                        : null;
+                    setEvalRes({ ...result, stationReference, assessed: { mission_altitude, wind_alignment, gps_locked, glonass_locked } });
                     return result;
                 } catch (apiError) {
                     if (!current()) return;
@@ -7594,7 +7598,7 @@
             const [selectedRouteIdx, setSelectedRouteIdx] = useState(null); // Which route is selected
             const [isWaypointAddMode, setIsWaypointAddMode] = useState(false); // Manual waypoint add mode
 
-            const profileLayers = stationWindRows(evalRes);
+            const profileLayers = evalRes?.stationReference?.rows || [];
             const currentEvaluationPayload = buildEvaluationPayload();
             const assessed = evaluatedMeasurements(evalRes, lastSelectionMetaRef.current?.selection_id, bldg);
             const operationalStageState = buildOperationalStageState({
@@ -8947,7 +8951,7 @@
 
                                         <div className="bg-slate-800/80 p-4 rounded-xl border border-slate-700 text-sm text-slate-300">
                                             <h3 className="font-bold text-white mb-2">관측소 높이별 풍속 · 참고용</h3>
-                                            {stationProfileNotes(evalRes).map(note => <p key={note}>{note}</p>)}
+                                            {evalRes?.stationReference?.notes.map(note => <p key={note}>{note}</p>)}
                                             <p>높이는 각 관측소 기준입니다. 선택 지점의 비행 판정에는 쓰지 않습니다.</p>
                                             {profileLayers.length ? <>
                                                 <div className="mt-3 max-h-56 overflow-auto">

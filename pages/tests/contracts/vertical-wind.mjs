@@ -32,3 +32,31 @@ for (const invalid of [{ stale_cache: true }, { reference_only: false }, { min_h
     assert.equal(stationProfileNotes({ ...stationData, wind_profiler_profile: { ...stationData.wind_profiler_profile, ...invalid } }).length, 0)
 }
 assert.equal(stationProfileNotes({ ...stationData, source: 'fallback' }).length, 0)
+
+// Exercise the actual evaluation handler, including the HOLD boundary.
+const page = await readFile(new URL('../../index.html', import.meta.url), 'utf8')
+const evaluate = page.slice(page.indexOf('const buildClientEvidenceHoldEvaluation ='), page.indexOf('// State for loading weather'))
+const payload = { selection_id: 'current', latitude: 37.5, longitude: 127 }
+const response = { ...report, selection_id: 'current', location: { lat: 37.5, lon: 127 },
+    final_judgment: 'HOLD', stale_cache: false, official_available: false }
+let displayedResult
+const run = vm.runInNewContext(evaluate + '\nexecuteEvaluation', {
+    ...context.window.AppUtils, bldg: {}, lastSelectionMetaRef: { current: payload },
+    evaluatedMeasurements: () => ({}), combineSourceChains: () => [], hasExactEvaluationEvidence: () => false,
+    fetchApiWithFallback: async () => ({ ok: true, json: async () => response }),
+    setEvalRes: result => { displayedResult = result },
+})
+await run(payload)
+assert.equal(displayedResult.final_judgment, 'HOLD')
+assert.equal(displayedResult.profile_layers.length, 0)
+assert.equal(displayedResult.selected_layer, null)
+assert.equal(displayedResult.ews, null)
+assert.equal(displayedResult.stationReference?.rows?.length, 1)
+assert.equal(displayedResult.stationReference.rows[0].wind_speed_mps, 0)
+for (const wrong of [{ stale_cache: true }, { selection_id: 'different' }, { location: { lat: 37, lon: 127 } }]) {
+    const original = { ...response }
+    Object.assign(response, wrong)
+    await run(payload)
+    assert.equal(displayedResult.stationReference?.rows?.length ?? 0, 0)
+    Object.assign(response, original)
+}
