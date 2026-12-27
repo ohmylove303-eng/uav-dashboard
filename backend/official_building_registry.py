@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
+import time
 import re
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
@@ -76,6 +78,35 @@ async def _fetch_title_records_with_failover(
                 reason,
             )
     raise OfficialBuildingRegistryError("molit_building_hub_key_not_configured")
+
+
+# The map requests height, footprint, gap and evaluation separately. Share only
+# the title rows for this verified parcel, never a selected building or receipt.
+_parcel_rows = {}
+_parcel_pending = {}
+
+
+async def _snapshot_titles(query, candidates, digest):
+    key = (digest, tuple(sorted(query.items())))
+    now = time.monotonic()
+    for expired in [k for k, (until, _) in _parcel_rows.items() if now >= until]:
+        del _parcel_rows[expired]
+    if key in _parcel_rows:
+        return _parcel_rows[key][1]
+    loop = asyncio.get_running_loop()
+    pending_key = (loop, key)
+    if pending_key not in _parcel_pending:
+        async def fetch():
+            try:
+                rows = await _fetch_title_records_with_failover(query, candidates)
+                if rows:
+                    _parcel_rows[key] = (time.monotonic() + 90, rows)
+                return rows
+            finally:
+                _parcel_pending.pop(pending_key, None)
+
+        _parcel_pending[pending_key] = loop.create_task(fetch())
+    return await asyncio.shield(_parcel_pending[pending_key])
 
 
 def _selection_names(footprint: Dict[str, Any]) -> List[str]:
@@ -195,7 +226,11 @@ async def enrich_verified_footprint(footprint: Optional[Dict[str, Any]]) -> Dict
         return _with_registry_unavailable(result, "molit_building_hub_key_not_configured")
 
     try:
-        records = await _fetch_title_records_with_failover(query, service_key_candidates)
+        digest = (result.get("snapshot") or {}).get("sha256") if "vworld_wfs_snapshot" in result.get("source_chain", []) else None
+        if digest:
+            records = await _snapshot_titles(query, service_key_candidates, digest)
+        else:
+            records = await _fetch_title_records_with_failover(query, service_key_candidates)
     except OfficialBuildingRegistryError as error:
         return _with_registry_unavailable(result, str(error))
 
@@ -203,6 +238,14 @@ async def enrich_verified_footprint(footprint: Optional[Dict[str, Any]]) -> Dict
         return _with_registry_unavailable(result, "molit_building_hub_not_found")
     record = _select_single_matching_record(records, result)
     if not record:
+        if digest:
+            result["registry_comparison"] = [
+                {"above_ground": _parse_number(r.get("grndFlrCnt")),
+                 "below_ground": _parse_number(r.get("ugrndFlrCnt")),
+                 "name_match": _record_score(r, _selection_names(result)) > 0,
+                 "has_height": (_parse_number(r.get("heit")) or 0) > 0}
+                for r in records
+            ]
         return _with_registry_unavailable(result, "official_registry_ambiguous")
 
     height_m = _parse_number(record.get("heit"))

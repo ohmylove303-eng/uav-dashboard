@@ -149,3 +149,20 @@ test('Profile summary keeps the true range when no low wind layer was measured',
     }
     assert.equal(stationProfileNotes({ ...stationData, source: 'fallback' }).length, 0)
 })
+
+test('정시 자료 대기 중 같은 관측소의 완전한 60분 돌풍만 참고값으로 표시한다', () => {
+    const place = selectionAt(37.5, 127)
+    const now = Date.now()
+    const end = new Date(now).toISOString()
+    const gust = { source: 'kma_aws_wss', station_id: 108, speed_mps: 6.2, sample_count: 60,
+        end_utc: end, peak_utc: end, status: 'verified' }
+    const show = patch => displayWeather({ selection_id: place.selection_id, official_available: false,
+        reference_observation: { source: 'kma_minute_table', observed_at_utc: end, station_id: '108',
+            wind_speed_mps: 1.8, wind_direction_label: '동', distance_km: 1.2, station_name: '서울',
+            gust_observation: { ...gust, ...patch } } }, place, now)
+    assert.equal(show({}).reference, true)
+    assert.equal(show({}).gust_speed, 6.2)
+    for (const bad of [{ end_utc: '' }, { station_id: 109 }, { sample_count: 59 }, { speed_mps: -1 }]) {
+        assert.equal(show(bad).gust_speed, undefined)
+    }
+})

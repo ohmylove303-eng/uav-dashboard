@@ -73,7 +73,13 @@ export function displayWeather(data, place, now = Date.now()) {
     if (!(age >= 0 && age < maxAge && Number.isFinite(obs?.wind_speed_mps)
         && directionValid && Number.isFinite(obs.distance_km) && obs.distance_km >= 0 && obs.distance_km <= 50
         && obs.station_name)) return { unavailable: true, reason }
+    const gust = obs.gust_observation
+    const measured = minute && gust?.status === 'verified' && gust.source === 'kma_aws_wss'
+        && gust.sample_count === 60 && String(gust.station_id) === obs.station_id
+        && gust.end_utc === obs.observed_at_utc && Number.isFinite(Date.parse(gust.peak_utc))
+        && Number.isFinite(gust.speed_mps) && gust.speed_mps >= 0 && gust.speed_mps < 150
     return {
+        ...(measured ? { gust_speed: gust.speed_mps, gust_observation: gust } : {}),
         minute, maxAge, gaps, asos: obs.source === 'kma_asos_hourly', direction_label: minute ? obs.wind_direction_label : null,
         reference: true, reason, station: obs.station_name, distance: obs.distance_km,
         observed: obs.observed_at_utc, wind_speed: obs.wind_speed_mps,

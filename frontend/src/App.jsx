@@ -85,8 +85,8 @@ function WeatherPanel({ weather }) {
                             timeZone: 'Asia/Seoul', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false
                         })} (한국 시각)</time>
                     </p>}
-                    {!reference && weather.gust_observation?.status === 'verified' && Number.isFinite(Date.parse(weather.gust_observation.peak_utc)) && <p data-gust-source="">
-                        {weather.station_name} 관측소 · AWS 최대순간풍속 · {weather.gust_observation.sample_count}/60분 확인 · {' '}
+                    {weather.gust_observation?.status === 'verified' && Number.isFinite(Date.parse(weather.gust_observation.peak_utc)) && <p data-gust-source="">
+                        {weather.station_name || weather.station} 관측소 · AWS 최대순간풍속{reference ? ' (참고용)' : ''} · {weather.gust_observation.sample_count}/60분 확인 · {' '}
                         {new Date(weather.gust_observation.peak_utc).toLocaleTimeString('ko-KR', {
                             timeZone: 'Asia/Seoul', hour: '2-digit', minute: '2-digit'
                         })} (한국시간)

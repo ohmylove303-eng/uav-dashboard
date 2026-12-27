@@ -8096,7 +8096,13 @@
                             && obs.distance_km >= 0 && obs.distance_km <= 50 && Number.isFinite(obs.wind_speed_mps)
                             && obs.wind_speed_mps >= 0 && (minute ? /^(?:[동서남북]{1,3}|정온)$/.test(obs.wind_direction_label)
                                 : Number.isFinite(obs.wind_direction_deg))) {
-                            setReference({ ...obs, gaps: appUtils.weatherGaps(d.weather?.missing_fields) });
+                            const gust = obs.gust_observation;
+                            const measured = minute && gust?.status === 'verified' && gust.source === 'kma_aws_wss'
+                                && gust.sample_count === 60 && String(gust.station_id) === obs.station_id
+                                && gust.end_utc === obs.observed_at_utc && Number.isFinite(Date.parse(gust.peak_utc))
+                                && Number.isFinite(gust.speed_mps) && gust.speed_mps >= 0 && gust.speed_mps < 150;
+                            setReference({ ...obs, gust_observation: measured ? gust : null,
+                                gaps: appUtils.weatherGaps(d.weather?.missing_fields) });
                             delay = Math.min(ttl - age, minute ? 180000 : 3600000);
                         }
                     } catch {
@@ -8838,7 +8844,7 @@
                                     </h3>
                                     <div className="mb-3 flex flex-wrap gap-2 text-[11px]">
                                         <span className="px-2 py-1 rounded bg-slate-900 border border-slate-700 text-slate-300">
-                                            기상 소스: <b className="text-white">{w?.source || (reference ? '기상청 지상 관측' : weatherLoading ? '조회 중' : '미확인')}</b>
+                                            기상 소스: <b className="text-white">{w?.gust_observation ? '기상청 ASOS · AWS' : w?.source || (reference ? '기상청 지상 관측' : weatherLoading ? '조회 중' : '미확인')}</b>
                                         </span>
                                         <span className="px-2 py-1 rounded bg-slate-900 border border-slate-700 text-slate-300">
                                             상태: <b className="text-white">{w && w.weather_code != null ? mapWeatherCodeToLabel(w.weather_code) : reference ? '참고용' : weatherLoading ? '조회 중' : '미확인'}</b>
@@ -8870,6 +8876,11 @@
                                         <b>{reference.station_name} 관측소 · {reference.distance_km.toFixed(2)} km</b>
                                         <p>{new Date(reference.observed_at_utc).toLocaleString('ko-KR', { timeZone: 'Asia/Seoul' })} (한국시간)</p>
                                         <p>{reference.source === 'kma_asos_hourly' ? '기상청 ASOS 시간 관측' : '기상청 관측'} · 참고용</p>
+                                        {reference.gust_observation && <p data-gust-source="">
+                                            AWS 최대순간풍속 (참고용) · 60/60분 확인 · {new Date(reference.gust_observation.peak_utc).toLocaleTimeString('ko-KR', {
+                                                timeZone: 'Asia/Seoul', hour: '2-digit', minute: '2-digit'
+                                            })} (한국시간)
+                                        </p>}
                                         {reference.gaps && <p>판정에 필요한 {reference.gaps} 관측값이 없습니다.</p>}
                                         <p>인근 관측소의 참고 자료이며 비행 판정에는 사용하지 않습니다.</p>
                                     </div>}
@@ -8880,7 +8891,7 @@
                                             ['풍향', w?.wind_direction ?? reference?.wind_direction_deg, '°'],
                                             ['기온', w?.temperature ?? reference?.temperature_c, '°C'],
                                             ['시정', w?.visibility ?? reference?.visibility_km, 'km'],
-                                            ['돌풍', w?.gust_speed, 'm/s'],
+                                            ['돌풍', w?.gust_speed ?? reference?.gust_observation?.speed_mps, 'm/s'],
                                             ['강수확률', w?.precipitation_prob, '%'],
                                             ['습도', w?.humidity, '%'],
                                             ['구름양', w?.cloud_cover, '%'],
@@ -8936,7 +8947,7 @@
                                                 </div>
                                                 <div className="bg-slate-900/60 rounded p-3">
                                                     <div className="text-slate-400 text-xs">기상 소스</div>
-                                                    <div className="text-white font-bold text-xs">{evalRes.weather_evidence?.authoritative ? evalRes.weather?.source || '공식 관측' : '판정용 기상 미확인'}</div>
+                                                    <div className="text-white font-bold text-xs">{evalRes.weather_evidence?.authoritative ? (evalRes.weather?.gust_observation ? '기상청 ASOS · AWS' : evalRes.weather?.source || '공식 관측') : '판정용 기상 미확인'}</div>
                                                 </div>
                                                 <div className="bg-slate-900/60 rounded p-3">
                                                     <div className="text-slate-400 text-xs">판정 소스</div>

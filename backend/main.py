@@ -3378,6 +3378,15 @@ async def get_weather_api(
             distance = haversine_distance_m(RoutePoint(lat=lat, lon=lon),
                                             RoutePoint(lat=station["lat"], lon=station["lon"]))
             reference = await fetch_minute_reference(station, distance / 1000)
+            if (reference and reference.get("source") == "kma_minute_table"
+                    and str(reference.get("station_id")) == str(station["id"])
+                    and w.get("reason") == "surface_weather_no_observation"):
+                end = _parse_surface_weather_datetime(reference.get("observed_at_utc"))
+                key = _kma_api_key_for("surface")
+                if end and key and timedelta(0) <= datetime.now(timezone.utc) - end < timedelta(minutes=15):
+                    gust = await fetch_hourly_gust(station["id"], end, key)
+                    if matches_hour(gust, station["id"], end):
+                        reference = {**reference, "gust_observation": gust}
     return _attach_api_contract(
         {
             "weather": _public_weather(w),

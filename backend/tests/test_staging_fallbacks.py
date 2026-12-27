@@ -126,3 +126,59 @@ class FallbackTests(IsolatedAsyncioTestCase):
             meta["snapshot_at"] = (datetime.now(timezone.utc) - timedelta(days=45)).isoformat()
             read.return_value = data()
             self.assertFalse(evaluate()["official_available"])
+
+    async def test_one_parcel_lookup_keeps_snapshot_views_consistent(self):
+        import asyncio
+        meta, site, data = self.snapshot()
+        props = site["target"]["properties"]
+        props["bd_mgt_sn"] = site["target"]["id"] = "1114010300100310000011111"
+        title = dict(bldNm="시청", grndFlrCnt=4, heit=24.5, mgmBldrgstPk="123")
+        outcomes = [[title], registry.OfficialBuildingRegistryError("molit_building_hub_timeout")]
+        with (patch.object(main.vworld_snapshot, "_read", side_effect=data),
+              patch.object(registry, "_service_key_candidates", return_value=[("title", "test")]),
+              patch.object(registry, "_fetch_title_records", side_effect=outcomes)):
+            copies = await asyncio.gather(*(main._lookup_building_selection(37.55, 126.95, SELECTION_ID)
+                                            for _ in range(2)))
+            self.assertEqual([f["properties"].get("buld_hg") for f in copies], [24.5, 24.5])
+            self.assertEqual(copies[0]["registry_receipt"], copies[1]["registry_receipt"])
+            self.assertIsNot(copies[0]["properties"], copies[1]["properties"])
+            props["gro_flo_co"] = 7
+            other = await main._lookup_building_selection(37.55, 126.95, str(uuid4()))
+            self.assertNotIn("buld_hg", other["properties"])
+
+    async def test_asos_publication_delay_only_allows_bound_minute_reference_gust(self):
+        end = datetime.now(timezone.utc).replace(second=0, microsecond=0) - timedelta(minutes=3)
+        reference = dict(source="kma_minute_table", station_id="108", station_name="서울", distance_km=1.2,
+                         observed_at_utc=end.isoformat(), wind_direction_label="서", wind_speed_mps=2.3)
+        gust = dict(source="kma_aws_wss", status="verified", station_id=108, sample_count=60,
+                    end_utc=end.isoformat(), start_utc=(end-timedelta(minutes=59)).isoformat(),
+                    peak_utc=(end-timedelta(minutes=7)).isoformat(), speed_mps=6.2)
+        with (patch.object(main, "fetch_weather_safe", return_value=main._make_weather_unavailable("surface_weather_no_observation")),
+              patch.object(main, "fetch_kp_index_safe", return_value=3),
+              patch.object(main, "fetch_kma_upper_air_profile_safe", return_value=None),
+              patch.object(main, "fetch_kma_wind_profiler_profile_safe", return_value=None),
+              patch.object(main, "fetch_surface_reference", return_value=None),
+              patch.object(main, "fetch_minute_reference", return_value=reference),
+              patch.object(main, "_kma_api_key_for", return_value="test"),
+              patch.object(main, "fetch_hourly_gust", return_value=gust) as request):
+            result = await main.get_weather_api(37.5662952, 126.9779451, SELECTION_ID, True)
+            self.assertFalse(result["official_available"])
+            self.assertIsNone(result["weather"]["gust_speed"])
+            self.assertEqual(result["reference_observation"].get("gust_observation"), gust)
+            for bad in (dict(sample_count=59), dict(station_id=112), dict(end_utc="bad")):
+                request.return_value = {**gust, **bad}
+                result = await main.get_weather_api(37.5662952, 126.9779451, SELECTION_ID, True)
+                self.assertNotIn("gust_observation", result["reference_observation"])
+
+    async def test_snapshot_parcel_rows_expire_at_90_seconds(self):
+        _, _, data = self.snapshot()
+        old = dict(bldNm="시청", grndFlrCnt=4, heit=24.5, mgmBldrgstPk="123")
+        updated = dict(old, heit=25.0)
+        with (patch.object(main.vworld_snapshot, "_read", side_effect=data),
+              patch.object(registry, "_service_key_candidates", return_value=[("title", "test")]),
+              patch.object(registry, "_fetch_title_records", side_effect=[[old], [updated]]),
+              patch.object(registry, "time") as clock):
+            for instant, height in [(100, 24.5), (189.99, 24.5), (190, 25.0)]:
+                clock.monotonic.return_value = instant
+                selected = await main._lookup_building_selection(37.55, 126.95, str(uuid4()))
+                self.assertEqual(selected["properties"].get("buld_hg"), height)
