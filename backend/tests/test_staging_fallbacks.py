@@ -1,0 +1,128 @@
+from datetime import datetime, timedelta, timezone
+from unittest import IsolatedAsyncioTestCase
+from unittest.mock import patch
+from uuid import uuid4
+import hashlib
+import json
+
+from fastapi.testclient import TestClient
+import main
+from tests.task7_evaluation_fixtures import SELECTION_ID, server_building, authoritative_weather
+import official_building_registry as registry
+from tests.test_weather_resilience import FakeAsyncClient, FakeResponse, kma_surface_text
+
+
+class FallbackTests(IsolatedAsyncioTestCase):
+    def test_branch_identity(self):
+        footprint = {"properties": {"buld_nm": "시청", "buld_nm_dc": "본관동", "gro_flo_co": 6, "und_flo_co": 1}}
+        wrong = {"bldNm": "시청", "dongNm": "신관", "grndFlrCnt": 13, "ugrndFlrCnt": 5}
+        right = {"bldNm": "도서관", "dongNm": "본관동", "grndFlrCnt": 6, "ugrndFlrCnt": 1}
+        self.assertIsNone(registry._select_single_matching_record([wrong, {"bldNm": "별도"}], footprint))
+        self.assertEqual(registry._select_single_matching_record([wrong, right], footprint), right)
+        self.assertIsNone(registry._select_single_matching_record([right, right], footprint))
+
+    async def test_verified_aws_receipt_replaces_only_missing_gust(self):
+        end = datetime.now(timezone.utc).replace(minute=0, second=0, microsecond=0)
+        text = kma_surface_text(end.astimezone(main.KST)).replace("7.8", "-9.0")
+        def handler(url, params):
+            return FakeResponse(text=text) if "sfctm2" in url else FakeResponse(status_code=503)
+        obs = dict(source="kma_aws_wss", status="verified", station_id=108, sample_count=60,
+                   end_utc=end.isoformat(), start_utc=(end-timedelta(minutes=59)).isoformat(),
+                   peak_utc=(end-timedelta(minutes=24)).isoformat(), speed_mps=9.4)
+        with (patch.object(main, "KMA_API_KEY", "test"), patch.object(main.httpx, "AsyncClient", side_effect=lambda **kw: FakeAsyncClient(handler)),
+              patch.object(main, "fetch_hourly_gust", return_value=obs) as request):
+            w = await main.fetch_kma_surface_observation(37.5662952, 126.9779451)
+            self.assertEqual(w["gust_speed"], 9.4)
+            self.assertEqual(w["receipt"]["gust_observation"], obs)
+            self.assertIn("kma_aws_wss", w["source_chain"])
+            w["source"] = main._weather_source_text(w)
+            context = main.WeatherEvidenceContext(latitude=37.5662952, longitude=126.9779451)
+            self.assertTrue(main._build_weather_evidence(w, context=context)["authoritative"])
+            w["receipt"]["gust_observation"]["station_id"] = 112
+            self.assertFalse(main._build_weather_evidence(w, context=context)["authoritative"])
+            for bad in (dict(station_id=112), dict(sample_count=59), dict(speed_mps=-1), dict(end_utc="bad"), dict(status="unavailable")):
+                request.return_value = {**obs, **bad}
+                bad_w = await main.fetch_kma_surface_observation(37.5662952, 126.9779451)
+                self.assertFalse(bad_w["authoritative"])
+                self.assertIsNone(main._public_weather(bad_w)["gust_speed"])
+
+    async def test_ground_pair(self):
+        import vworld_snapshot as snap
+        meta, site, data = self.snapshot()
+        t, now = site["target"], datetime.now(timezone.utc)
+        with patch.object(snap, "_read", side_effect=data):
+            self.assertIsNone(snap.lookup(38,127))
+            self.assertIsNotNone(snap.lookup(37.55,126.95))
+            sid=str(uuid4())
+            target={"kind":"bd_mgt_sn","value":t["id"]}
+            result=await main.fetch_canyon_width_evidence(37.55,126.95,selection_id=sid,target_identifier=target)
+            self.assertTrue(main._normalize_canyon_evidence(result)["official_available"])
+            self.assertEqual(result["facade_gap_m"],20)
+            self.assertEqual(result["official_road_right_of_way_width_m"],8)
+            self.assertEqual(result["receipt"]["selection_id"],sid)
+            site["opposing"]["properties"]["gro_flo_co"]=0
+            self.assertIsNone(snap.lookup(37.55,126.95))
+            site["opposing"]["properties"]["gro_flo_co"]=4
+            site["road"]["path"]=[[35,-10],[35,30]]
+            self.assertIsNone(snap.lookup(37.55,126.95))
+            site["road"]["path"]=[[15,-10],[15,30]]
+            meta["snapshot_at"]=(now-timedelta(days=45)).isoformat()
+            self.assertIsNone(snap.lookup(37.55,126.95))
+
+
+    @staticmethod
+    def snapshot():
+        def b(n, x):
+            return dict(id=str(n)*25, name=str(n), fid=f"lt_c_spbd.{n}",
+                        properties=dict(bd_mgt_sn=str(n)*25,gro_flo_co=4,buld_se_cd="0"),
+                        ring=[[x,0],[x+5,0],[x+5,8],[x,8],[x,0]])
+        t=b(1,0)
+        t["lonlat"]=[[126.9,37.5],[127,37.5],[127,37.6],[126.9,37.6],[126.9,37.5]]
+        site=dict(target=t,opposing=b(2,25),distance_m=20,
+                  road=dict(id="lt_l_n3a0020000.1",width_m=8, lane_count=2, name=None,path=[[15,-10],[15,30]]))
+        now=datetime.now(timezone.utc)
+        meta=dict(source="vworld_wfs_snapshot",crs="EPSG:5186",snapshot_at=now.isoformat(),
+                  source_hashes={"lt_l_n3a0020000":"a"*64,"lt_c_spbd":"b"*64},sites=[site])
+        def data():
+            body=json.dumps(meta,ensure_ascii=False,separators=(",",":"),sort_keys=True)
+            return json.dumps(dict(meta,sha256=hashlib.sha256(body.encode()).hexdigest()))
+        return meta, site, data
+
+    def test_evaluation_rejects_wrong_target_expiry_and_corruption(self):
+        meta, site, data = self.snapshot()
+        payload = dict(selection_id=SELECTION_ID, latitude=37.55, longitude=126.95, street_width=999)
+        building = server_building()
+        weather = authoritative_weather(latitude=37.55, longitude=126.95, selection_id=SELECTION_ID)
+        with (
+            patch.object(main, "_lookup_building_selection", return_value=building),
+            patch.object(main, "fetch_weather_safe", return_value=weather),
+            patch.object(main, "fetch_kp_index_safe", return_value=3),
+            patch.object(main, "fetch_kma_upper_air_profile_safe", return_value=None),
+            patch.object(main, "fetch_kma_wind_profiler_profile_safe", return_value=None),
+            patch.object(main, "_vworld_api_key", return_value=None),
+            patch.object(main, "fetch_official_gis_bridge_canyon_evidence", return_value=None),
+            patch.object(main.vworld_snapshot, "_read") as read,
+            TestClient(main.app) as client,
+        ):
+            def evaluate(valid=False):
+                response = client.post("/api/evaluate", json=payload)
+                self.assertEqual(response.status_code, 200)
+                result = response.json()
+                if valid:
+                    self.assertTrue(result["official_available"])
+                else:
+                    self.assertEqual(result["final_judgment"], "HOLD")
+                return result["canyon_evidence"]
+
+            read.return_value = data()
+            self.assertFalse(evaluate()["official_available"])
+            building["building_selection"]["native_feature_id"] = site["target"]["fid"]
+            self.assertEqual(evaluate(valid=True)["facade_gap_m"], 20)
+            payload["selection_id"] = str(uuid4())
+            self.assertEqual(client.post("/api/evaluate", json=payload).json()["final_judgment"], "HOLD")
+            payload["selection_id"] = SELECTION_ID
+            read.return_value = data().replace("5186", "3857")
+            self.assertFalse(evaluate()["official_available"])
+            meta["snapshot_at"] = (datetime.now(timezone.utc) - timedelta(days=45)).isoformat()
+            read.return_value = data()
+            self.assertFalse(evaluate()["official_available"])

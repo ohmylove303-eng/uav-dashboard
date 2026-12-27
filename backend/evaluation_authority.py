@@ -4,6 +4,7 @@ from datetime import datetime, timezone
 from typing import Any, Dict, Final, List, Literal, Optional, Union
 from uuid import UUID
 
+from aws_gust import matches_hour
 from pydantic import BaseModel, ConfigDict, Field, StrictStr, ValidationError
 
 
@@ -72,6 +73,13 @@ def _is_uuid(value: str) -> bool:
 
 
 def _receipt_values_match(weather: Dict[str, Any], receipt: AuthoritativeWeatherReceipt) -> bool:
+    if "kma_aws_wss" in receipt.source_chain:
+        gust = weather.get("gust_observation")
+        if (not matches_hour(gust, weather.get("station_id"), receipt.observed_at_utc)
+                or getattr(receipt, "gust_observation", None) != gust
+                or getattr(receipt, "station_id", None) != weather.get("station_id")
+                or gust["speed_mps"] != weather.get("gust_speed")):
+            return False
     return all(field in receipt.values and receipt.values[field] == weather.get(field) for field in DECISION_WEATHER_FIELDS)
 
 
@@ -83,7 +91,9 @@ def build_weather_evidence(
     wind_profiler_available: bool = False,
 ) -> Dict[str, Any]:
     """Return decision authority only for a complete, fresh KMA receipt."""
-    source_chain = _normalize_source_chain(weather.get("source_chain") or [], weather.get("source"))
+    source_chain = _normalize_source_chain(weather.get("source_chain") or [])
+    if weather.get("source") != " + ".join(source_chain):
+        source_chain = _normalize_source_chain(source_chain, weather.get("source"))
     stale_cache = bool(weather.get("stale_cache", False))
     available = bool(weather.get("available", "weather_unavailable" not in source_chain))
     authority_source = weather.get("authority_source")

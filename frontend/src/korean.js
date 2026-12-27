@@ -13,6 +13,7 @@ const labels = new Map(Object.entries({
     surface_only: '지상 자료만 사용', browser_synthetic: '브라우저 모의 자료',
     browser_fallback: '브라우저 임시 자료', client_fallback: '기기 임시 자료', surface_fallback: '대체 지상 자료',
     manual_surface_input: '직접 입력한 지상 자료', open_meteo_surface: '오픈메테오 지상 자료',
+    kma_aws_wss: '기상청 AWS 최대순간풍속', vworld_wfs_snapshot: '브이월드 저장 형상',
     kma_surface_observation: '기상청 지상 관측', kma_radiosonde: '기상청 고층 기상 관측',
     kma_wind_profiler: '기상청 고도별 바람 관측', kma_radiosonde_wind_profiler: '기상청 고층 기상 및 바람 관측',
     vworld_wfs: '브이월드 공간정보', vworld: '브이월드', official_gis_bridge: '공식 공간정보 중계 서버',

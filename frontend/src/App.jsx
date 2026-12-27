@@ -61,7 +61,7 @@ function WeatherPanel({ weather }) {
     const reference = weather?.reference === true
     const source = reference ? (weather.minute ? '기상청 매분 관측 · 참고용'
         : weather.asos ? '기상청 ASOS 시간 관측 · 참고용' : '기상청 지상 관측 · 참고용')
-        : weather?.source ? labelKo(weather.source) : null
+        : weather?.source_chain?.length ? formatSourceChain(weather.source_chain) : weather?.source ? labelKo(weather.source) : null
     const readings = [
         ['풍속', weather?.wind_speed, ' m/s', 1],
         ['풍향', weather?.wind_direction, '°', 0],
@@ -84,6 +84,12 @@ function WeatherPanel({ weather }) {
                         <time dateTime={weather.observed}>{new Date(weather.observed).toLocaleString('ko-KR', {
                             timeZone: 'Asia/Seoul', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false
                         })} (한국 시각)</time>
+                    </p>}
+                    {!reference && weather.gust_observation?.status === 'verified' && Number.isFinite(Date.parse(weather.gust_observation.peak_utc)) && <p data-gust-source="">
+                        {weather.station_name} 관측소 · AWS 최대순간풍속 · {weather.gust_observation.sample_count}/60분 확인 · {' '}
+                        {new Date(weather.gust_observation.peak_utc).toLocaleTimeString('ko-KR', {
+                            timeZone: 'Asia/Seoul', hour: '2-digit', minute: '2-digit'
+                        })} (한국시간)
                     </p>}
                     <div className="weather-grid">
                         {readings.map(([label, value, unit, digits]) => (
@@ -365,6 +371,11 @@ function App() {
                                     <strong>{gap > 0 ? formatNumber(gap, 2) + ' m' : evaluation ? '미확인' : '판정 시 조회'}</strong>
                                 </label>
                             </div>
+                            {gap > 0 && evaluation.canyon_evidence.selection_id === location.selection_id
+                                && typeof evaluation.canyon_evidence.receipt?.snapshot?.snapshot_at === 'string' && <p data-gis-source="">
+                                브이월드 저장 형상 · {evaluation.canyon_evidence.receipt.snapshot.snapshot_at.slice(0, 10)}
+                                {' · 도로 폭 '}{formatNumber(evaluation.canyon_evidence.official_road_right_of_way_width_m, 1)} m
+                            </p>}
                             {site && <div className="form-row">
                                 <label>용적률<strong>{site.far_percent == null ? '미확인' : formatNumber(site.far_percent, 2) + '%'}</strong></label>
                                 <label>건폐율<strong>{site.bcr_percent == null ? '미확인' : formatNumber(site.bcr_percent, 2) + '%'}</strong></label>

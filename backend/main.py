@@ -14,6 +14,8 @@ from typing import Annotated, Optional, List, Dict, Any
 from datetime import datetime, timedelta, timezone
 from enum import Enum
 import httpx
+import vworld_snapshot
+from aws_gust import fetch_hourly_gust, matches_hour
 import asyncio
 import logging
 import os
@@ -875,6 +877,8 @@ def _build_surface_weather_receipt(
         receipt["station_id"] = payload.get("station_id")
     if payload.get("station_name") is not None:
         receipt["station_name"] = payload.get("station_name")
+    if payload.get("gust_observation"):
+        receipt["gust_observation"] = dict(payload["gust_observation"])
     receipt["receipt_id"] = str(
         uuid5(
             NAMESPACE_URL,
@@ -1346,6 +1350,8 @@ def _build_vworld_wfs_request_url(endpoint: Dict[str, str], bbox: str, key: str,
 
 
 async def fetch_road_width_evidence(lat: float, lon: float, road_name: Optional[str] = None) -> Dict[str, Any]:
+    if not road_name and (site := vworld_snapshot.lookup(lat, lon)):
+        return vworld_snapshot.road(site)
     key = _vworld_api_key()
     referer = _vworld_referer()
     if not key:
@@ -1487,6 +1493,7 @@ CANYON_RECEIPT_PARTS = (
     "facade_gap",
 )
 CANYON_RECEIPT_SOURCES = {
+    vworld_snapshot.SOURCE,
     "official_gis_bridge_receipt",
     "direct_vworld_official_receipt",
 }
@@ -1960,6 +1967,18 @@ async def fetch_canyon_width_evidence(
             _unavailable_canyon_evidence({}, "canyon_target_identifier_missing"),
             selection_id,
         )
+    if not road_name and (site := vworld_snapshot.lookup(lat, lon)):
+        t = site["target"]
+        target = dict(id=t["fid"], native_feature_id=t["fid"], bd_mgt_sn=t["id"],
+                      name=t["name"], selection_match=True, geometry_receipt=True)
+        road = vworld_snapshot.road(site)
+        if (target_identifier.get("kind") not in CANYON_TARGET_IDENTIFIER_KINDS
+                or target[target_identifier["kind"]] != target_identifier.get("value")):
+            return _bind_unavailable_canyon_to_selection(
+                _unavailable_canyon_evidence(road, "canyon_target_identifier_mismatch", target), selection_id)
+        return _measured_canyon(selection_id, target_identifier, target, t["ring"], [site["opposing"]],
+                                road, road["geometry_paths"], site["measurement"], road["source_chain"],
+                                vworld_snapshot.SOURCE)
     cache_key = _canyon_cache_key(lat, lon, road_name, selection_id, target_identifier)
     cached_evidence = _cache_get(CANYON_EVIDENCE_CACHE, cache_key, CANYON_EVIDENCE_CACHE_TTL_S)
     if cached_evidence:
@@ -2107,6 +2126,18 @@ async def fetch_canyon_width_evidence(
             selection_id,
         )
 
+    result = _measured_canyon(selection_id, target_identifier, target_building, projected_target_geometry,
+                               buildings, road_evidence, road_paths, measurement, source_chain,
+                               "direct_vworld_official_receipt")
+    return _cache_set(
+        CANYON_EVIDENCE_CACHE,
+        cache_key,
+        _with_official_gis_bridge_fallback_provenance(result, bridge_fallback_reason, bridge_upstream_attempts),
+    )
+
+
+def _measured_canyon(selection_id, target_identifier, target_building, projected_target_geometry,
+                     buildings, road_evidence, road_paths, measurement, source_chain, supplier):
     opposing_building = {
         "id": measurement.get("opposing_building_id"),
         "name": measurement.get("opposing_building_name"),
@@ -2114,7 +2145,7 @@ async def fetch_canyon_width_evidence(
     }
     direct_source_chain = _normalize_source_chain(
         source_chain,
-        "direct_vworld_official_receipt",
+        supplier,
     )
     opposing_geometry = next(
         (
@@ -2135,7 +2166,7 @@ async def fetch_canyon_width_evidence(
         "source_chain": direct_source_chain,
         **_canyon_receipt_bundle(
             selection_id,
-            "direct_vworld_official_receipt",
+            supplier,
             {
                 "target_geometry": {
                     "identifier": {
@@ -2172,17 +2203,15 @@ async def fetch_canyon_width_evidence(
         "normal_alignment": measurement.get("normal_alignment"),
         "target_point": measurement.get("target_point"),
         "opposing_point": measurement.get("opposing_point"),
-        "source": "direct_vworld_official_receipt",
+        "source": supplier,
         "source_chain": direct_source_chain,
         "reason": None,
         "receipt": receipt,
         "selection_id": selection_id,
     }
-    return _cache_set(
-        CANYON_EVIDENCE_CACHE,
-        cache_key,
-        _with_official_gis_bridge_fallback_provenance(result, bridge_fallback_reason, bridge_upstream_attempts),
-    )
+    if supplier == vworld_snapshot.SOURCE:
+        receipt["snapshot"] = road_evidence["query_meta"]
+    return result
 
 
 def _normalize_canyon_evidence(payload: Optional[Dict[str, Any]]) -> Dict[str, Any]:
@@ -2695,9 +2724,18 @@ async def fetch_kma_surface_observation(lat: float, lon: float) -> Dict[str, Any
             "GST_WS": gust_speed is not None and 0 <= gust_speed < 150,
         }
         missing = [name for name, ok in valid.items() if not ok]
+        gust_observation = None
+        if missing == ["GST_WS"]:
+            gust_observation = await fetch_hourly_gust(station["id"], observed_at_utc, api_key)
+            if matches_hour(gust_observation, station["id"], observed_at_utc):
+                gust_speed = gust_observation["speed_mps"]
+                missing = []
         if missing:
             reason = "surface_gust_unobserved" if missing == ["GST_WS"] else "surface_weather_missing_fields"
             result = _make_weather_unavailable(reason)
+            if gust_observation:
+                result["aws_status"] = gust_observation.get("status")
+                result["aws_sample_count"] = gust_observation.get("sample_count")
             result["missing_fields"] = missing
             result["surface_format"] = (
                 "json" if response.text.lstrip("\ufeff \t\r\n").startswith(("{", "[")) else
@@ -2742,6 +2780,9 @@ async def fetch_kma_surface_observation(lat: float, lon: float) -> Dict[str, Any
             "observed_at_utc": observed_at_utc.isoformat(),
             "expires_at_utc": (observed_at_utc + SURFACE_WEATHER_RECEIPT_TTL).isoformat(),
         }
+        if gust_observation:
+            result["gust_observation"] = gust_observation
+            result["source_chain"].append("kma_aws_wss")
         return _bind_surface_weather_to_request(
             result,
             latitude=lat,
@@ -3892,7 +3933,9 @@ try:
         lon: float,
         selection_id: Optional[str] = None,
     ) -> Dict[str, Any]:
-        footprint = await lookup_building_footprint(lat, lon, official_only=selection_id is not None)
+        site = vworld_snapshot.lookup(lat, lon)
+        footprint = (vworld_snapshot.footprint(site) if site else
+                     await lookup_building_footprint(lat, lon, official_only=selection_id is not None))
         enriched = await enrich_verified_footprint(footprint)
         if selection_id is None:
             return enriched

@@ -109,8 +109,22 @@ def _record_score(record: Dict[str, Any], selected_names: Iterable[str]) -> int:
 
 
 def _select_single_matching_record(records: List[Dict[str, Any],], footprint: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    props = footprint.get("verified_properties") or footprint.get("properties") or {}
+
+    def compatible(record):
+        for field, key in (("grndFlrCnt", "gro_flo_co"), ("ugrndFlrCnt", "und_flo_co")):
+            if record.get(field) in (None, "") or props.get(key) in (None, ""):
+                continue
+            try:
+                if float(record[field]) != float(props[key]):
+                    return False
+            except (TypeError, ValueError):
+                return False
+        return True
+
     if len(records) == 1:
-        return records[0]
+        return records[0] if compatible(records[0]) else None
+    records = [record for record in records if compatible(record)]
     selected_names = _selection_names(footprint)
     scored = [(_record_score(record, selected_names), index, record) for index, record in enumerate(records)]
     best_score = max((score for score, _, _ in scored), default=0)

@@ -8851,6 +8851,21 @@
                                         </div>
                                     )}
 
+                                    {roadWidthMeta?.canyon?.official_available === true
+                                        && roadWidthMeta.canyon.selection_id === lastSelectionMetaRef.current?.selection_id
+                                        && Number.isFinite(roadWidthMeta.canyon.official_road_right_of_way_width_m)
+                                        && Number.isFinite(roadWidthMeta.canyon.facade_gap_m)
+                                        && typeof roadWidthMeta.canyon.receipt?.snapshot?.snapshot_at === 'string' && <p className="mb-3 text-sm text-blue-200" data-gis-source="">
+                                        브이월드 저장 형상 · {roadWidthMeta.canyon.receipt.snapshot.snapshot_at.slice(0, 10)}
+                                        {' · 도로 폭 '}{roadWidthMeta.canyon.official_road_right_of_way_width_m.toFixed(1)} m
+                                        {' · 건물 간 이격폭 '}{roadWidthMeta.canyon.facade_gap_m.toFixed(1)} m
+                                    </p>}
+                                    {w?.gust_observation?.status === 'verified' && Number.isFinite(Date.parse(w.gust_observation.peak_utc)) && <p className="mb-3 text-sm text-blue-200" data-gust-source="">
+                                        {w.station_name} 관측소 · AWS 최대순간풍속 · {w.gust_observation.sample_count}/60분 확인 · {' '}
+                                        {new Date(w.gust_observation.peak_utc).toLocaleTimeString('ko-KR', {
+                                            timeZone: 'Asia/Seoul', hour: '2-digit', minute: '2-digit'
+                                        })} (한국시간)
+                                    </p>}
                                     {reference && <div className="mb-3 text-sm text-amber-200" data-kma-reference="">
                                         <b>{reference.station_name} 관측소 · {reference.distance_km.toFixed(2)} km</b>
                                         <p>{new Date(reference.observed_at_utc).toLocaleString('ko-KR', { timeZone: 'Asia/Seoul' })} (한국시간)</p>
