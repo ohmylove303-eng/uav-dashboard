@@ -37,13 +37,13 @@ flowchart LR
 
 | 기능 | 지도 | 대시보드 | 서버 처리 함수 |
 | --- | --- | --- | --- |
-| 건축물대장 높이 | [index.html 8138](../pages/index.html#L8138) · [app-buildings.js 19](../pages/js/app-buildings.js#L19) | [App.jsx 194](../frontend/src/App.jsx#L194) | [`GET /api/building-height`](../backend/main.py#L3961) · `get_building_height` |
-| 건물 윤곽 | [index.html 8139](../pages/index.html#L8139) | — | [`GET /api/building-footprint`](../backend/main.py#L4002) · `get_building_footprint` |
-| 지상 관측 | [app-services.js 95](../pages/js/app-services.js#L95) | [App.jsx 171](../frontend/src/App.jsx#L171) | [`GET /api/weather`](../backend/main.py#L3344) · `get_weather_api` |
-| 도로 폭 | [index.html 8134](../pages/index.html#L8134) | — | [`GET /api/road-width`](../backend/main.py#L3297) · `get_road_width_api` |
-| 건물 간 이격폭 | [index.html 8135](../pages/index.html#L8135) | — | [`GET /api/canyon-width`](../backend/main.py#L3308) · `get_canyon_width_api` |
-| 지점 판정 | [index.html 7251](../pages/index.html#L7251) · [app-services.js 103](../pages/js/app-services.js#L103) | [App.jsx 224](../frontend/src/App.jsx#L224) | [`POST /api/evaluate`](../backend/main.py#L3404) · `evaluate_flight` |
-| 경로 모의 분석 | — | [CorridorSimulation.jsx 90](../frontend/src/components/CorridorSimulation.jsx#L90) | [`POST /api/corridor-analysis`](../backend/main.py#L3713) · `analyze_corridor` |
+| 건축물대장 높이 | [index.html 8141](../pages/index.html#L8141) · [app-buildings.js 19](../pages/js/app-buildings.js#L19) | [App.jsx 196](../frontend/src/App.jsx#L196) | [`GET /api/building-height`](../backend/main.py#L3977) · `get_building_height` |
+| 건물 윤곽 | [index.html 8142](../pages/index.html#L8142) | — | [`GET /api/building-footprint`](../backend/main.py#L4018) · `get_building_footprint` |
+| 지상 관측 | [app-services.js 95](../pages/js/app-services.js#L95) | [App.jsx 173](../frontend/src/App.jsx#L173) | [`GET /api/weather`](../backend/main.py#L3344) · `get_weather_api` |
+| 도로 폭 | [index.html 8137](../pages/index.html#L8137) | — | [`GET /api/road-width`](../backend/main.py#L3297) · `get_road_width_api` |
+| 건물 간 이격폭 | [index.html 8138](../pages/index.html#L8138) | — | [`GET /api/canyon-width`](../backend/main.py#L3308) · `get_canyon_width_api` |
+| 지점 판정 | [index.html 7251](../pages/index.html#L7251) · [app-services.js 103](../pages/js/app-services.js#L103) | [App.jsx 226](../frontend/src/App.jsx#L226) | [`POST /api/evaluate`](../backend/main.py#L3420) · `evaluate_flight` |
+| 경로 모의 분석 | — | [CorridorSimulation.jsx 90](../frontend/src/components/CorridorSimulation.jsx#L90) | [`POST /api/corridor-analysis`](../backend/main.py#L3729) · `analyze_corridor` |
 
 ## 구현과 검증
 

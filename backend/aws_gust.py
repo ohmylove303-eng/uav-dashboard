@@ -71,3 +71,40 @@ async def fetch_hourly_gust(station_id, observed_at_utc, api_key):
         return parse_hour(response.text, station_id, observed_at_utc)
     except (httpx.HTTPError, UnicodeError):
         return {"status": "request_failed"}
+
+
+def public_hour(payload, station_id, end):
+    """Check the weather portal's minute table independently of API Hub authority."""
+    last = end.astimezone(KST)
+    try:
+        if (payload["db"] != "MINDB_01M" or payload["windUnit"] != "m/s"
+                or payload["stnId"] != str(station_id) or payload["dataTm"] != last.strftime("%Y%m%d%H%M")
+                or not isinstance(payload["items"], list) or len(payload["items"]) != 60):
+            return None
+        expected = {(last - i * MINUTE).strftime("%Y%m%d%H%M"): end - i * MINUTE for i in range(60)}
+        readings = {}
+        for row in payload["items"]:
+            minute, value = row["tm"], row["awsWss"]
+            if (row["awsStnId"] != station_id or row["awsTroblKnd"] != "" or minute not in expected
+                    or minute in readings or row.get("windUnit") not in (None, "m/s")
+                    or not isinstance(value, str) or not re.fullmatch(r"\d{1,3}(?:\.\d+)?", value)
+                    or not 0 <= float(value) < 150):
+                return None
+            readings[minute] = float(value)
+        peak = max(readings, key=readings.get)
+        return dict(source="kma_aws_public_wss", status="reference_only", station_id=station_id,
+                    sample_count=len(readings), start_utc=(end - 59 * MINUTE).isoformat(),
+                    end_utc=end.isoformat(), peak_utc=expected[peak].isoformat(), speed_mps=readings[peak])
+    except (KeyError, TypeError, ValueError, AttributeError):
+        return None
+
+
+async def fetch_public_hour(station_id, end):
+    params = dict(db="MINDB_01M", tm=end.astimezone(KST).strftime("%Y.%m.%d %H:%M"),
+                  stnId=station_id, sidoCode="asos", sort="", config="")
+    try:
+        async with httpx.AsyncClient(timeout=5.0, follow_redirects=False) as client:
+            reply = await client.get("https://www.weather.go.kr/w/observation/land/aws-obs-data.do", params=params)
+        return public_hour(reply.json(), station_id, end) if reply.status_code == 200 else None
+    except (httpx.HTTPError, ValueError):
+        return None

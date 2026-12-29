@@ -74,8 +74,11 @@ export function displayWeather(data, place, now = Date.now()) {
         && directionValid && Number.isFinite(obs.distance_km) && obs.distance_km >= 0 && obs.distance_km <= 50
         && obs.station_name)) return { unavailable: true, reason }
     const gust = obs.gust_observation
-    const measured = minute && gust?.status === 'verified' && gust.source === 'kma_aws_wss'
-        && gust.sample_count === 60 && String(gust.station_id) === obs.station_id
+    const sameStation = Number.isInteger(gust?.station_id)
+        && [String(gust.station_id), '0-20000-0-47' + String(gust.station_id).padStart(3, '0')].includes(String(obs.station_id))
+    const measured = sameStation && gust.sample_count === 60
+        && ((minute && gust.status === 'verified' && gust.source === 'kma_aws_wss')
+            || (gust.status === 'reference_only' && gust.source === 'kma_aws_public_wss'))
         && gust.end_utc === obs.observed_at_utc && Number.isFinite(Date.parse(gust.peak_utc))
         && Number.isFinite(gust.speed_mps) && gust.speed_mps >= 0 && gust.speed_mps < 150
     return {

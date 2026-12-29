@@ -15,7 +15,7 @@ from datetime import datetime, timedelta, timezone
 from enum import Enum
 import httpx
 import vworld_snapshot
-from aws_gust import fetch_hourly_gust, matches_hour
+from aws_gust import fetch_hourly_gust, fetch_public_hour, matches_hour
 import asyncio
 import logging
 import os
@@ -3128,7 +3128,7 @@ def evaluate_gate3(ews: float, drone_spec: Dict) -> GateResult:
 def evaluate_gate4(gust: float, drone_spec: Dict) -> GateResult:
     limit = drone_spec["gust"]
     effective_gust = gust * 1.3
-    msg = f"순간돌풍 {effective_gust:.1f}m/s vs 한계 {limit}m/s"
+    msg = f"입력 돌풍 {gust:.1f} m/s × 1.3 = 판정값 {effective_gust:.1f} m/s · 한계 {limit} m/s"
     if effective_gust <= limit:
         return GateResult(gate="Gate4", status=JudgmentLevel.GO, reason=f"✅안전 ({msg})", value=effective_gust)
     return GateResult(gate="Gate4", status=JudgmentLevel.NO_GO, reason=f"❌비행 위험: 돌풍 ({msg})", value=effective_gust, threshold=str(limit))
@@ -3373,6 +3373,7 @@ async def get_weather_api(
     reference = None
     if include_reference and selection_id and not weather_evidence.get("authoritative"):
         reference = observation or await fetch_surface_reference(lat, lon, selection_id)
+        hub_transport_failed = False
         if reference is None and -90 <= lat <= 90 and -180 <= lon <= 180:
             station = nearest_kma_surface_station(lat, lon)
             distance = haversine_distance_m(RoutePoint(lat=lat, lon=lon),
@@ -3385,8 +3386,23 @@ async def get_weather_api(
                 key = _kma_api_key_for("surface")
                 if end and key and timedelta(0) <= datetime.now(timezone.utc) - end < timedelta(minutes=15):
                     gust = await fetch_hourly_gust(station["id"], end, key)
+                    hub_transport_failed = gust.get("status") in {"request_failed", "http_error"}
                     if matches_hour(gust, station["id"], end):
                         reference = {**reference, "gust_observation": gust}
+        if (reference and not reference.get("gust_observation") and w.get("reason") in {
+            SURFACE_WEATHER_REASON_TIMEOUT, SURFACE_WEATHER_REASON_HTTP, SURFACE_WEATHER_REASON_UPSTREAM,
+            "surface_weather_no_observation", "surface_gust_unobserved",
+        } and (hub_transport_failed or reference.get("source") != "kma_minute_table"
+               or w.get("reason") != "surface_weather_no_observation")):
+            station_id = nearest_kma_surface_station(lat, lon)["id"]
+            end = _parse_surface_weather_datetime(reference.get("observed_at_utc"))
+            ttl = timedelta(minutes=15 if reference.get("source") == "kma_minute_table" else 60)
+            if (str(reference.get("station_id")) in {str(station_id), f"0-20000-0-47{station_id:03d}"}
+                    and end and not end.second and not end.microsecond
+                    and timedelta(0) <= datetime.now(timezone.utc) - end < ttl):
+                gust = await fetch_public_hour(station_id, end)
+                if gust and datetime.now(timezone.utc) - end < ttl:
+                    reference = {**reference, "gust_observation": gust}
     return _attach_api_contract(
         {
             "weather": _public_weather(w),

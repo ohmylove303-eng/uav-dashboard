@@ -8097,13 +8097,16 @@
                             && obs.wind_speed_mps >= 0 && (minute ? /^(?:[동서남북]{1,3}|정온)$/.test(obs.wind_direction_label)
                                 : Number.isFinite(obs.wind_direction_deg))) {
                             const gust = obs.gust_observation;
-                            const measured = minute && gust?.status === 'verified' && gust.source === 'kma_aws_wss'
-                                && gust.sample_count === 60 && String(gust.station_id) === obs.station_id
+                            const sameStation = Number.isInteger(gust?.station_id)
+                                && [String(gust.station_id), '0-20000-0-47' + String(gust.station_id).padStart(3, '0')].includes(String(obs.station_id))
+                            const measured = sameStation && gust.sample_count === 60
+                                && ((minute && gust.status === 'verified' && gust.source === 'kma_aws_wss')
+                                    || (gust.status === 'reference_only' && gust.source === 'kma_aws_public_wss'))
                                 && gust.end_utc === obs.observed_at_utc && Number.isFinite(Date.parse(gust.peak_utc))
                                 && Number.isFinite(gust.speed_mps) && gust.speed_mps >= 0 && gust.speed_mps < 150;
                             setReference({ ...obs, gust_observation: measured ? gust : null,
                                 gaps: appUtils.weatherGaps(d.weather?.missing_fields) });
-                            delay = Math.min(ttl - age, minute ? 180000 : 3600000);
+                            delay = Math.min(ttl - age, measured ? 60000 : minute ? 180000 : 3600000);
                         }
                     } catch {
                         if (current()) setReference(null);
@@ -8877,7 +8880,7 @@
                                         <p>{new Date(reference.observed_at_utc).toLocaleString('ko-KR', { timeZone: 'Asia/Seoul' })} (한국시간)</p>
                                         <p>{reference.source === 'kma_asos_hourly' ? '기상청 ASOS 시간 관측' : '기상청 관측'} · 참고용</p>
                                         {reference.gust_observation && <p data-gust-source="">
-                                            AWS 최대순간풍속 (참고용) · 60/60분 확인 · {new Date(reference.gust_observation.peak_utc).toLocaleTimeString('ko-KR', {
+                                            기상청 {reference.gust_observation.source === 'kma_aws_public_wss' ? '날씨누리' : 'API허브'} AWS 최대순간풍속 (참고용) · 60/60분 확인 · {new Date(reference.gust_observation.peak_utc).toLocaleTimeString('ko-KR', {
                                                 timeZone: 'Asia/Seoul', hour: '2-digit', minute: '2-digit'
                                             })} (한국시간)
                                         </p>}

@@ -170,6 +170,21 @@ class FallbackTests(IsolatedAsyncioTestCase):
                 result = await main.get_weather_api(37.5662952, 126.9779451, SELECTION_ID, True)
                 self.assertNotIn("gust_observation", result["reference_observation"])
 
+            public = {**gust, "source": "kma_aws_public_wss", "status": "reference_only"}
+            with patch.object(main, "fetch_public_hour", return_value=public) as portal:
+                for status in ("request_failed", "http_error"):
+                    request.return_value = {"status": status}
+                    result = await main.get_weather_api(37.5662952, 126.9779451, SELECTION_ID, True)
+                    self.assertFalse(result["official_available"])
+                    self.assertIsNone(result["weather"]["gust_speed"])
+                    portal.assert_called_with(108, end)
+                    self.assertEqual(result["reference_observation"].get("gust_observation"), public)
+                portal.reset_mock()
+                request.return_value = {"status": "incomplete", "sample_count": 59}
+                result = await main.get_weather_api(37.5662952, 126.9779451, SELECTION_ID, True)
+                portal.assert_not_awaited()
+                self.assertNotIn("gust_observation", result["reference_observation"])
+
     async def test_snapshot_parcel_rows_expire_at_90_seconds(self):
         _, _, data = self.snapshot()
         old = dict(bldNm="시청", grndFlrCnt=4, heit=24.5, mgmBldrgstPk="123")
@@ -182,3 +197,34 @@ class FallbackTests(IsolatedAsyncioTestCase):
                 clock.monotonic.return_value = instant
                 selected = await main._lookup_building_selection(37.55, 126.95, str(uuid4()))
                 self.assertEqual(selected["properties"].get("buld_hg"), height)
+
+    async def test_timeout_keeps_public_wss_out_of_authority_and_checks_wmo_station(self):
+        end = datetime.now(timezone.utc).replace(minute=0, second=0, microsecond=0)
+        ref = dict(station_id="0-20000-0-47108", station_name="SEOUL", distance_km=1.2,
+                   observed_at_utc=end.isoformat(), wind_speed_mps=1.9, wind_direction_deg=301)
+        rows = [dict(awsStnId=108, awsTroblKnd="", awsWss="4.5",
+                     tm=(end.astimezone(main.KST)-timedelta(minutes=i)).strftime("%Y%m%d%H%M")) for i in range(60)]
+        payload = dict(db="MINDB_01M", stnId="108", dataTm=rows[0]["tm"], windUnit="m/s", items=rows)
+        def serve(url, params):
+            self.assertEqual(url, "https://www.weather.go.kr/w/observation/land/aws-obs-data.do")
+            self.assertNotIn("authKey", params)
+            return FakeResponse(json_data=payload)
+        with (patch.object(main, "fetch_weather_safe", return_value=main._make_weather_unavailable("surface_weather_timeout")),
+              patch.object(main, "fetch_kp_index_safe", return_value=3),
+              patch.object(main, "fetch_kma_upper_air_profile_safe", return_value=None),
+              patch.object(main, "fetch_kma_wind_profiler_profile_safe", return_value=None),
+              patch.object(main, "fetch_surface_reference", return_value=ref),
+              patch.object(main.httpx, "AsyncClient", side_effect=lambda **kw: FakeAsyncClient(serve))):
+            data = await main.get_weather_api(37.5662952, 126.9779451, SELECTION_ID, True)
+            self.assertFalse(data["official_available"])
+            self.assertIsNone(data["weather"]["gust_speed"])
+            self.assertEqual(data["reference_observation"].get("gust_observation", {}).get("speed_mps"), 4.5)
+            ref["station_id"] = "0-20000-0-47112"
+            data = await main.get_weather_api(37.5662952, 126.9779451, SELECTION_ID, True)
+            self.assertNotIn("gust_observation", data["reference_observation"])
+
+    def test_gust_gate_distinguishes_input_and_adjusted_value(self):
+        gate = main.evaluate_gate4(2.7, {"gust": 15})
+        self.assertIn("2.7", gate.reason)
+        self.assertIn("3.5", gate.reason)
+        self.assertAlmostEqual(gate.value, 3.51)

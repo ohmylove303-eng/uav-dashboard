@@ -59,6 +59,8 @@ function formatSourceChain(sourceChain) {
 
 function WeatherPanel({ weather }) {
     const reference = weather?.reference === true
+    const gust = weather?.gust_observation
+    const publicGust = reference && gust?.source === 'kma_aws_public_wss' && gust.status === 'reference_only'
     const source = reference ? (weather.minute ? '기상청 매분 관측 · 참고용'
         : weather.asos ? '기상청 ASOS 시간 관측 · 참고용' : '기상청 지상 관측 · 참고용')
         : weather?.source_chain?.length ? formatSourceChain(weather.source_chain) : weather?.source ? labelKo(weather.source) : null
@@ -85,9 +87,9 @@ function WeatherPanel({ weather }) {
                             timeZone: 'Asia/Seoul', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false
                         })} (한국 시각)</time>
                     </p>}
-                    {weather.gust_observation?.status === 'verified' && Number.isFinite(Date.parse(weather.gust_observation.peak_utc)) && <p data-gust-source="">
-                        {weather.station_name || weather.station} 관측소 · AWS 최대순간풍속{reference ? ' (참고용)' : ''} · {weather.gust_observation.sample_count}/60분 확인 · {' '}
-                        {new Date(weather.gust_observation.peak_utc).toLocaleTimeString('ko-KR', {
+                    {(publicGust || gust?.status === 'verified') && Number.isFinite(Date.parse(gust.peak_utc)) && <p data-gust-source="">
+                        {weather.station_name || weather.station} 관측소 · {publicGust ? '날씨누리 ' : ''}AWS 최대순간풍속{reference ? ' (참고용)' : ''} · {gust.sample_count}/60분 확인 · {' '}
+                        {new Date(gust.peak_utc).toLocaleTimeString('ko-KR', {
                             timeZone: 'Asia/Seoul', hour: '2-digit', minute: '2-digit'
                         })} (한국시간)
                     </p>}
@@ -179,7 +181,7 @@ function App() {
                     refresh = setTimeout(() => {
                         setWeather(null)
                         loadWeather()
-                    }, Math.max(0, Math.min(remaining, shown.minute ? 180000 : 3600000)))
+                    }, Math.max(0, Math.min(remaining, shown.gust_observation ? 60000 : shown.minute ? 180000 : 3600000)))
                 } else {
                     refresh = setTimeout(loadWeather, shown.unavailable ? 60000 : 5 * 60000)
                 }

@@ -28,3 +28,20 @@ class MinuteGustTests(TestCase):
             self.assertFalse(matches_hour(self.parse([self.rows[0].replace("0.0", bad)] + self.rows[1:]), 108, self.end))
         self.header = self.header.replace("WSS", "WS")
         self.assertFalse(matches_hour(self.parse(self.rows), 108, self.end))
+
+    def test_public_table_has_60_real_wss_rows_or_no_result(self):
+        import aws_gust
+        rows = [{"tm": row.split()[0], "awsStnId": 108, "awsWss": row.split()[5],
+                 "awsTroblKnd": "", "awsWs10": "99.5", "awsWs1": "95.0"} for row in self.rows]
+        payload = dict(db="MINDB_01M", stnId="108", dataTm=rows[0]["tm"], windUnit="m/s", items=rows)
+        result = aws_gust.public_hour(payload, 108, self.end)
+        self.assertEqual((result["speed_mps"], result["sample_count"]), (5.9, 60))
+        self.assertEqual(result["status"], "reference_only")
+        self.assertFalse(matches_hour(result, 108, self.end))
+        for change in [dict(db="DAYDB"), dict(stnId="112"), dict(dataTm="bad"), dict(windUnit="km/h"),
+                       dict(items=rows[:59]), dict(items=rows[1:] + [rows[1]])]:
+            self.assertIsNone(aws_gust.public_hour({**payload, **change}, 108, self.end))
+        for change in [dict(awsStnId=119), dict(awsTroblKnd="점검"), dict(awsWss=None),
+                       dict(awsWss="NaN"), dict(awsWss="-9"), dict(tm="bad")]:
+            altered = [{**rows[0], **change}] + rows[1:]
+            self.assertIsNone(aws_gust.public_hour(dict(payload, items=altered), 108, self.end))

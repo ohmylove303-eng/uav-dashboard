@@ -166,3 +166,17 @@ test('정시 자료 대기 중 같은 관측소의 완전한 60분 돌풍만 참
         assert.equal(show(bad).gust_speed, undefined)
     }
 })
+
+test('API 시간 초과 때 날씨누리의 같은 WMO 지점 돌풍만 참고용으로 보여준다', () => {
+    const place = selectionAt(37.5, 127)
+    const now = Date.now()
+    const end = new Date(now).toISOString()
+    const show = station_id => displayWeather({ selection_id: place.selection_id, official_available: false,
+        reference_observation: { station_id, observed_at_utc: end, wind_speed_mps: 1.9,
+            wind_direction_deg: 301, distance_km: 1.2, station_name: 'SEOUL',
+            gust_observation: { source: 'kma_aws_public_wss', status: 'reference_only', station_id: 108,
+                speed_mps: 4.5, sample_count: 60, end_utc: end, peak_utc: end } } }, place, now)
+    assert.equal(show('0-20000-0-47108').gust_speed, 4.5)
+    assert.equal(show('0-20000-0-47108').reference, true)
+    assert.equal(show('0-20000-0-47112').gust_speed, undefined)
+})
