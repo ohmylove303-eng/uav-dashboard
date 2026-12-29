@@ -39,7 +39,7 @@ def parse_hour(text, station_id, end):
         samples[tm] = speed
     if samples.keys() != minutes.keys():
         return {"status": "incomplete", "sample_count": len(samples)}
-    peak = max(samples, key=samples.get)
+    peak = min(samples, key=lambda tm: (-samples[tm], tm))
     return dict(source="kma_aws_wss", status="verified", station_id=station_id, sample_count=60,
                 start_utc=start.isoformat(), end_utc=end.isoformat(), peak_utc=minutes[peak].isoformat(),
                 speed_mps=samples[peak])
@@ -91,7 +91,7 @@ def public_hour(payload, station_id, end):
                     or not 0 <= float(value) < 150):
                 return None
             readings[minute] = float(value)
-        peak = max(readings, key=readings.get)
+        peak = min(readings, key=lambda tm: (-readings[tm], tm))
         return dict(source="kma_aws_public_wss", status="reference_only", station_id=station_id,
                     sample_count=len(readings), start_utc=(end - 59 * MINUTE).isoformat(),
                     end_utc=end.isoformat(), peak_utc=expected[peak].isoformat(), speed_mps=readings[peak])

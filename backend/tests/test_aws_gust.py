@@ -45,3 +45,16 @@ class MinuteGustTests(TestCase):
                        dict(awsWss="NaN"), dict(awsWss="-9"), dict(tm="bad")]:
             altered = [{**rows[0], **change}] + rows[1:]
             self.assertIsNone(aws_gust.public_hour(dict(payload, items=altered), 108, self.end))
+
+    def test_tied_peaks_use_first_minute_regardless_of_provider_order(self):
+        from aws_gust import public_hour
+        rows = [line.split() for line in self.rows]
+        rows[2][5] = rows[13][5] = "6.1"
+        expected = (self.end - timedelta(minutes=13)).isoformat()
+        for ordered in (rows, rows[::-1]):
+            api = self.parse([" ".join(r) for r in ordered])
+            portal = public_hour(dict(db="MINDB_01M", stnId="108", dataTm=rows[0][0], windUnit="m/s",
+                items=[dict(tm=r[0], awsStnId=108, awsTroblKnd="", awsWss=r[5]) for r in ordered]), 108, self.end)
+            self.assertEqual((api["peak_utc"], portal["peak_utc"]), (expected, expected))
+            self.assertEqual((api["speed_mps"], portal["speed_mps"]), (6.1, 6.1))
+            self.assertFalse(matches_hour(portal, 108, self.end))
